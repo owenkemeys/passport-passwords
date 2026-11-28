@@ -1,12 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Foundation Devices, Inc. <hello@foundation.xyz>
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Runs the Passport Prime USB helper in a visible window. Close the window (or press Ctrl+C) to stop.
-# Nothing is installed as a service and no firewall rule is touched.
+# Runs the Passport Prime USB helper. The launcher starts it in a hidden window with -LogFile; stop it
+# with `Stop-Process -Name ql-usb-relay` (run in a window of its own, Ctrl+C works too). Either way it
+# removes its tailnet forward on the way out. Nothing is installed as a service and no firewall rule
+# is touched.
 #
 # Default ("serve" mode): the helper listens on 127.0.0.1 only. Your own Tailscale publishes that one
-# port to your tailnet (tailnet only, never the internet) while this window is open, and removes it
-# when you close it. Your bot's computer then dials in by your computer's Tailscale name.
+# port to your tailnet (tailnet only, never the internet) while it runs, and removes it
+# when it stops. Your bot's computer then dials in by your computer's Tailscale name.
 #
 #   -Test       check the network path only: no USB and no Prime prompt
 #   -Direct     skip `tailscale serve` and listen on this computer's Tailscale address instead
@@ -16,9 +18,12 @@ param(
     [int]$Port = 19876,
     [switch]$Test,
     [switch]$Direct,
-    [string]$ConnectTo
+    [string]$ConnectTo,
+    [string]$LogFile
 )
 $ErrorActionPreference = 'Stop'
+# Started hidden: keep what the window would have shown in a log instead.
+if ($LogFile) { Start-Transcript -Path $LogFile -Force | Out-Null }
 $helper = Join-Path $PSScriptRoot 'ql-usb-relay.exe'
 if (-not (Test-Path $helper)) { throw "ql-usb-relay.exe is not next to this script ($PSScriptRoot)" }
 
