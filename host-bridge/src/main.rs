@@ -7,9 +7,11 @@
 //! simulator transport). This process runs next to the browser, listens on that WebSocket and
 //! carries each JSON message to the Passwords app over a QLv2 session it holds itself. Passport's
 //! USB port can be on another computer. `--relay` runs `ql-usb-relay` there (over SSH), or
-//! `--connect host:port` dials a rendezvous that the USB relay also dials (both sides outbound;
-//! a keyless splice on Jarvis joins them when the box is not reachable on the tailnet). The
-//! process on the USB computer holds no keys and only moves encrypted records. Releases are also
+//! `--accept addr:port` waits for the USB relay to dial in over Tailscale (bound to a Tailscale or
+//! loopback address only), `--connect host:port` dials a USB relay that listens on its own
+//! Tailscale address, or a rendezvous that the relay also dials (a keyless splice on Jarvis, a
+//! stand-in for when neither side can be dialed). The process on the USB computer holds no keys and
+//! only moves encrypted records. Releases are also
 //! sealed to the extension's own session, and this process doesn't log message contents.
 
 use std::{
@@ -59,6 +61,10 @@ struct Cli {
     /// the USB relay also dials. When set, this is used instead of spawning `--relay`.
     #[arg(long, global = true)]
     connect: Option<String>,
+    /// Wait for the USB relay to dial in at this `addr:port`, which must be a Tailscale address
+    /// (100.64.0.0/10, fd7a:115c:a1e0::/48) or loopback. Used instead of `--relay`.
+    #[arg(long, global = true, conflicts_with = "connect")]
+    accept: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -117,8 +123,13 @@ async fn run(cli: Cli) -> Result<()> {
         state: path,
         relay,
         connect,
+        accept,
         command,
     } = cli;
+    let acceptor = match accept.as_deref() {
+        Some(address) => Some(Rc::new(Acceptor::bind(address).await?)),
+        None => None,
+    };
     match command {
         Command::Init { name } => {
             if path.exists() {
@@ -139,9 +150,11 @@ async fn run(cli: Cli) -> Result<()> {
             );
             Ok(())
         }
-        Command::Invite { qr_png } => invite(&path, &relay, connect.as_deref(), &qr_png).await,
-        Command::Probe => probe(&relay, connect.as_deref()).await,
-        Command::DialTest => dial_test(&relay, connect.as_deref()).await,
+        Command::Invite { qr_png } => {
+            invite(&path, &relay, connect.as_deref(), acceptor.as_deref(), &qr_png).await
+        }
+        Command::Probe => probe(&relay, connect.as_deref(), acceptor.is_some()).await,
+        Command::DialTest => dial_test(&relay, connect.as_deref(), acceptor.as_deref()).await,
         Command::Serve {
             peer,
             listen,
@@ -154,6 +167,7 @@ async fn run(cli: Cli) -> Result<()> {
                 peer,
                 relay,
                 connect,
+                acceptor: acceptor,
                 allowed_origin,
                 session: RefCell::new(None),
             };
@@ -164,10 +178,16 @@ async fn run(cli: Cli) -> Result<()> {
 
 /// Shows an invite as a QR image and pairs once Passport scanned it. Any failure ends this
 /// invite for good: it may mean someone else raced for it, so the user starts over with a new one.
-async fn invite(path: &Path, relay: &str, connect: Option<&str>, qr_png: &Path) -> Result<()> {
+async fn invite(
+    path: &Path,
+    relay: &str,
+    connect: Option<&str>,
+    acceptor: Option<&Acceptor>,
+    qr_png: &Path,
+) -> Result<()> {
     let mut state = load(path)?;
     let (code, pairing) = Session::invite(
-        open_transport(relay, connect).await?,
+        open_transport(relay, connect, acceptor).await?,
         state.identity.clone(),
     );
     write_qr_png(&code, qr_png)?;
@@ -254,18 +274,93 @@ async fn serve(link: Rc<Link>, listen: &str) -> Result<()> {
     }
 }
 
-/// Starts the relay and returns a transport over its stdio. Its stderr passes through.
-async fn open_transport(relay: &str, connect: Option<&str>) -> Result<Transport> {
+/// Starts the relay (or dials, or takes the helper's dial) and returns a transport over it.
+async fn open_transport(
+    relay: &str,
+    connect: Option<&str>,
+    acceptor: Option<&Acceptor>,
+) -> Result<Transport> {
+    if let Some(acceptor) = acceptor {
+        let stream = acceptor.next().await?;
+        let (reader, writer) = stream.into_split();
+        return Ok(Transport::framed(reader, writer));
+    }
     if let Some(address) = connect {
         let stream = tokio::net::TcpStream::connect(address)
             .await
-            .with_context(|| format!("dialing the USB relay rendezvous at {address}"))?;
+            .with_context(|| format!("dialing the USB relay at {address}"))?;
         stream.set_nodelay(true)?;
-        log::info!("connected to the USB relay rendezvous at {address}");
+        keepalive(&stream);
+        log::info!("connected to the USB relay at {address}");
         let (reader, writer) = stream.into_split();
         return Ok(Transport::framed(reader, writer));
     }
     open_relay(relay)
+}
+
+/// How long to wait for the USB relay to dial in
+const HELPER_WAIT: Duration = Duration::from_secs(60);
+
+/// Takes the USB relay's outbound connection. It listens on a Tailscale or loopback address only,
+/// and a stranger on the tailnet who connects first gains nothing: the QL handshake needs the
+/// paired Passport's keys, so that attempt fails and the next connection is taken.
+struct Acceptor {
+    listener: TcpListener,
+}
+
+impl Acceptor {
+    async fn bind(address: &str) -> Result<Acceptor> {
+        let address: std::net::SocketAddr = address
+            .parse()
+            .context("--accept must be an IP address and port, like 100.x.y.z:19876")?;
+        if !allowed_listen_ip(address.ip()) {
+            bail!(
+                "refusing to listen on {}: only a Tailscale address (100.64.0.0/10, fd7a:115c:a1e0::/48) or loopback",
+                address.ip()
+            );
+        }
+        let listener = TcpListener::bind(address)
+            .await
+            .with_context(|| format!("listening on {address}"))?;
+        log::info!("waiting for the USB relay to dial in at {address}");
+        Ok(Acceptor { listener })
+    }
+
+    /// The newest waiting connection: a relay that redialed leaves older ones dead behind it.
+    async fn next(&self) -> Result<TcpStream> {
+        let (mut stream, mut from) = tokio::time::timeout(HELPER_WAIT, self.listener.accept())
+            .await
+            .context("no USB relay dialed in; start `ql-usb-relay --connect` on the computer the Passport is plugged into")??;
+        loop {
+            let pending = tokio::time::timeout(Duration::from_millis(200), self.listener.accept()).await;
+            match pending {
+                Ok(Ok((newer, newer_from))) => {
+                    log::info!("USB relay redialed from {newer_from}; dropping the older connection from {from}");
+                    stream = newer;
+                    from = newer_from;
+                }
+                _ => break,
+            }
+        }
+        stream.set_nodelay(true)?;
+        keepalive(&stream);
+        log::info!("USB relay dialed in from {from}");
+        Ok(stream)
+    }
+}
+
+fn allowed_listen_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(ip) => ip.is_loopback() || (ip.octets()[0] == 100 && (64..=127).contains(&ip.octets()[1])),
+        std::net::IpAddr::V6(ip) => ip.is_loopback() || ip.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+    }
+}
+
+fn keepalive(stream: &TcpStream) {
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time(Duration::from_secs(30))
+        .with_interval(Duration::from_secs(10));
+    socket2::SockRef::from(stream).set_tcp_keepalive(&keepalive).ok();
 }
 
 fn open_relay(relay: &str) -> Result<Transport> {
@@ -289,8 +384,8 @@ fn open_relay(relay: &str) -> Result<Transport> {
     Ok(Transport::framed(stdout, stdin))
 }
 
-async fn probe(relay: &str, connect: Option<&str>) -> Result<()> {
-    if connect.is_some() {
+async fn probe(relay: &str, connect: Option<&str>, accepting: bool) -> Result<()> {
+    if connect.is_some() || accepting {
         bail!("probe over --connect would claim the Prime's USB interface; use dial-test for a path check");
     }
     let status = tokio::process::Command::new("sh")
@@ -303,7 +398,7 @@ async fn probe(relay: &str, connect: Option<&str>) -> Result<()> {
         bail!("the relay didn't reach Passport's QL interface ({status})");
     }
     // The same relay, as a transport: open it, check it stays up, and close it.
-    let transport = open_transport(relay, None).await?;
+    let transport = open_transport(relay, None, None).await?;
     tokio::time::sleep(Duration::from_secs(3)).await;
     drop(transport);
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -312,7 +407,13 @@ async fn probe(relay: &str, connect: Option<&str>) -> Result<()> {
 }
 
 /// Echoes one framed record from the USB relay over the rendezvous, without a QL session.
-async fn dial_test(relay: &str, connect: Option<&str>) -> Result<()> {
+async fn dial_test(relay: &str, connect: Option<&str>, acceptor: Option<&Acceptor>) -> Result<()> {
+    if let Some(acceptor) = acceptor {
+        let (reader, writer) = acceptor.next().await?.into_split();
+        echo_dial_test(reader, writer).await?;
+        println!("dial-test ok: echoed a record for the USB relay that dialed in");
+        return Ok(());
+    }
     if let Some(address) = connect {
         let stream = tokio::net::TcpStream::connect(address)
             .await
@@ -397,6 +498,7 @@ struct Link {
     peer: PeerBundle,
     relay: String,
     connect: Option<String>,
+    acceptor: Option<Rc<Acceptor>>,
     allowed_origin: String,
     session: RefCell<Option<Rc<Session>>>,
 }
@@ -407,7 +509,7 @@ impl Link {
             return Ok(session.clone());
         }
         log::info!("connecting to {} through the USB relay", self.peer.name);
-        let transport = open_transport(&self.relay, self.connect.as_deref()).await?;
+        let transport = open_transport(&self.relay, self.connect.as_deref(), self.acceptor.as_deref()).await?;
         let session = Session::connect(transport, self.identity.clone(), self.peer.clone())
             .await
             .context("connecting to Passport")?;
@@ -620,6 +722,16 @@ mod tests {
     #[test]
     fn groups_the_qid_like_passport() {
         assert_eq!(grouped_qid("0123456789abcdefXY"), "01234567 89abcdef XY");
+    }
+
+    #[test]
+    fn accepts_only_on_tailscale_or_loopback() {
+        for ok in ["100.102.157.94", "127.0.0.1", "::1", "fd7a:115c:a1e0::1"] {
+            assert!(allowed_listen_ip(ok.parse().unwrap()), "{ok}");
+        }
+        for bad in ["0.0.0.0", "::", "192.168.1.20", "100.128.0.1", "100.63.0.1"] {
+            assert!(!allowed_listen_ip(bad.parse().unwrap()), "{bad}");
+        }
     }
 
     #[test]

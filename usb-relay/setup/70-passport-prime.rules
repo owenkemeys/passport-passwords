@@ -1,0 +1,2 @@
+# Lets the logged-in user open Passport Prime's USB interfaces (Linux).
+SUBSYSTEM=="usb", ATTR{idVendor}=="1307", ATTR{idProduct}=="0165", TAG+="uaccess"

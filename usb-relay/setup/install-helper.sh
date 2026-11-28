@@ -1,0 +1,35 @@
+#!/bin/bash
+# SPDX-FileCopyrightText: 2026 Foundation Devices, Inc. <hello@foundation.xyz>
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Puts the Passport Prime USB helper in ~/.local/share/foundation-prime-helper (macOS and Linux).
+# No service, no firewall change, no sudo. Give it a prebuilt binary, or it builds from source
+# with cargo. Nothing is started.
+#   install-helper.sh [--bin /path/to/ql-usb-relay] [--sha256 HEX] [--src /path/to/usb-relay]
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+dest=${INSTALL_DIR:-$HOME/.local/share/foundation-prime-helper}
+bin=""; sha=""; src="$here/.."
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --bin) bin=$2; shift 2;; --sha256) sha=$2; shift 2;; --src) src=$2; shift 2;;
+    *) echo "unknown option: $1" >&2; exit 2;;
+  esac
+done
+if [ -z "$bin" ]; then
+  command -v cargo >/dev/null || { echo "No prebuilt binary given and cargo is not installed." >&2; exit 1; }
+  (cd "$src" && cargo build --release)
+  bin="$src/target/release/ql-usb-relay"
+fi
+if [ -n "$sha" ]; then
+  actual=$( (sha256sum "$bin" 2>/dev/null || shasum -a 256 "$bin") | cut -d' ' -f1)
+  [ "$actual" = "$sha" ] || { echo "checksum does not match ($actual)" >&2; exit 1; }
+fi
+mkdir -p "$dest"
+install -m 755 "$bin" "$dest/ql-usb-relay"
+install -m 755 "$here/run-helper.sh" "$dest/run-helper.sh"
+echo "Installed to $dest"
+if [ "$(uname)" = Linux ] && [ ! -e /etc/udev/rules.d/70-passport-prime.rules ]; then
+  echo "Linux: if --list below says it cannot open the Prime, install setup/70-passport-prime.rules into /etc/udev/rules.d/ (needs sudo) and replug the Prime."
+fi
+"$dest/ql-usb-relay" --list

@@ -23,4 +23,5 @@ ql-host = { path = "vendor/ql-host" }
 ql-codec = { git = "https://github.com/Foundation-Devices/quantum-link.git", rev = "f4608ebc4c551a2dffdf57581a9d687512929fa0", features = ["derive"] }
 tokio = { version = "1.44", features = ["rt", "net", "time", "macros", "process", "io-util"] }
 tokio-tungstenite = "0.21"
+socket2 = { version = "0.5", features = ["all"] }
 vaults-bridge-ql = { path = "../ql-routes" }

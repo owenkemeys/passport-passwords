@@ -1,5 +1,5 @@
 #!/bin/bash
-# Keyless rendezvous for when the Prime is plugged into the laptop.
+# STAND-IN: keyless rendezvous for when neither side can be dialed; superseded by setup/bot-side.sh.
 # The box is not reachable on the tailnet; both sides dial Jarvis outbound.
 # Jarvis only forwards opaque bytes (ql-byte-splice.py, bound to its Tailscale IP).
 # The laptop never listens.
