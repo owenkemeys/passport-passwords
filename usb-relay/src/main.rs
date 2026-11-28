@@ -14,6 +14,11 @@
 //! When the box is not reachable on the tailnet, both sides can dial Jarvis and
 //! `ql-byte-splice.py` joins the two connections. Jarvis forwards opaque bytes only.
 //!
+//! One kind of record is not QL's and never reaches USB: a pairing code the session computer asks
+//! this computer to show (`ql-usb-relay-show-qr:` and a `QL:` invite code). The user scans it here
+//! with the Prime, so the code doesn't have to survive a chat window. Only well-formed QL invite
+//! codes are shown, as a QR code in a local page opened in the default browser.
+//!
 //! On Windows, KeyOS already advertises this interface as WinUSB (Microsoft OS 2.0, GUID
 //! {167F35F9-05C2-4AC7-96B3-D30C1020627F}), so Windows should bind a driver without a third-party
 //! installer. Stdio is set to binary mode so record framing is not rewritten.
@@ -25,6 +30,8 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
@@ -38,6 +45,8 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 const READ_TIMEOUT: Duration = Duration::from_millis(500);
 const DIAL_TIMEOUT: Duration = Duration::from_secs(30);
 const DIAL_TEST: &[u8] = b"ql-usb-relay-dial-test";
+/// Prefix of a record asking this computer to show a pairing code instead of passing it to USB
+const SHOW_QR: &[u8] = b"ql-usb-relay-show-qr:";
 /// How long a claim on the USB interface is retried when another process still holds it
 const CLAIM_PATIENCE: Duration = Duration::from_secs(10);
 const REDIAL_MIN: Duration = Duration::from_secs(1);
@@ -558,6 +567,14 @@ fn reader_to_usb(
         }
         record.resize(length, 0);
         reader.read_exact(&mut record)?;
+        if record.starts_with(SHOW_QR) {
+            match pairing_code(&record).map(show_pairing_code) {
+                Some(Ok(path)) => eprintln!("ql-usb-relay: showing the pairing code: {}", path.display()),
+                Some(Err(error)) => eprintln!("ql-usb-relay: could not show the pairing code: {error}"),
+                None => eprintln!("ql-usb-relay: ignored a request to show something that is not a QuantumLink code"),
+            }
+            continue;
+        }
         handle
             .write_bulk(endpoint, &record, WRITE_TIMEOUT)
             .map_err(io::Error::other)?;
@@ -596,6 +613,75 @@ fn usb_to_writer(
         }
     }
     Ok(())
+}
+
+/// The QL invite code in a show-code record: `QL:`, a transport letter, `:`, upper case hex
+fn pairing_code(record: &[u8]) -> Option<&str> {
+    let code = std::str::from_utf8(record.strip_prefix(SHOW_QR)?).ok()?;
+    let (transport, hex) = code.strip_prefix("QL:")?.split_once(':')?;
+    let hex_ok = (2..=512).contains(&hex.len())
+        && hex.len() % 2 == 0
+        && hex.bytes().all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b));
+    (matches!(transport, "U" | "R" | "A") && hex_ok).then_some(code)
+}
+
+/// The page that shows `code`: a QR code big enough to scan from the screen, how to scan it, and the
+/// QID of the computer it pairs with, which the agent's status also shows.
+fn pairing_page(code: &str) -> io::Result<String> {
+    let qr = qrcode::QrCode::with_error_correction_level(code, qrcode::EcLevel::L)
+        .map_err(|error| io::Error::other(format!("{error:?}")))?;
+    let svg = qr
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(480, 480)
+        .quiet_zone(true)
+        .build();
+    let svg = &svg[svg.find("<svg").unwrap_or(0)..];
+    // The invite is a version byte, the inviting computer's 16-byte QID, then a one-time token.
+    let qid = code[5..]
+        .get(2..34)
+        .map(|hex| {
+            let hex = hex.to_ascii_lowercase();
+            hex.as_bytes()
+                .chunks(8)
+                .map(|group| String::from_utf8_lossy(group).into_owned())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .unwrap_or_default();
+    Ok(format!(
+        "<!doctype html><meta charset=utf-8><title>Passport Prime pairing code</title>\n\
+         <body style=\"font:16px system-ui,sans-serif;background:#fff;color:#111;text-align:center;margin:24px\">\n\
+         <h1 style=\"font-size:22px\">Scan this with your Passport Prime</h1>\n\
+         <p>On the Prime: Settings &rsaquo; Quantum Link &rsaquo; Connect new peer &rsaquo; Scan a code.</p>\n\
+         <div>{svg}</div>\n\
+         <p>It pairs the Prime with the computer whose QID is <b>{qid}</b>. Your agent shows the same QID.<br>\
+         It works once and lapses after 10 minutes.</p>\n\
+         <p>If you didn't just ask your agent to pair with your Prime, close this page and don't scan it.</p>\n"
+    ))
+}
+
+/// Writes the page for `code` to the temp folder and opens it in the default browser.
+fn show_pairing_code(code: &str) -> io::Result<PathBuf> {
+    let path = std::env::temp_dir().join("passport-prime-pairing-code.html");
+    std::fs::write(&path, pairing_page(code)?)?;
+    open_in_browser(&path)?;
+    Ok(path)
+}
+
+fn open_in_browser(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    let mut command = Command::new("explorer.exe");
+    #[cfg(target_os = "macos")]
+    let mut command = Command::new("open");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = Command::new("xdg-open");
+    command
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(drop)
 }
 
 fn find_ql_interface(handle: &DeviceHandle<GlobalContext>) -> io::Result<Endpoints> {
@@ -643,6 +729,29 @@ mod tests {
 
     fn allowed(text: &str) -> bool {
         allowed_listen_ip(text.parse().unwrap())
+    }
+
+    fn show(code: &str) -> Vec<u8> {
+        [SHOW_QR, code.as_bytes()].concat()
+    }
+
+    #[test]
+    fn shows_only_quantum_link_codes() {
+        let code = format!("QL:U:01{}{}", "AB".repeat(16), "0F".repeat(16));
+        assert_eq!(pairing_code(&show(&code)), Some(code.as_str()));
+        for bad in ["https://example.com", "QL:X:AB", "QL:U:ab", "QL:U:ABC", "QL:U:", "QL:U:AB<script>"] {
+            assert_eq!(pairing_code(&show(bad)), None, "{bad}");
+        }
+        assert_eq!(pairing_code(code.as_bytes()), None);
+    }
+
+    #[test]
+    fn the_page_has_the_code_and_the_inviters_qid() {
+        let code = format!("QL:U:01{}{}", "C78D6FA1702FB76F4AD17F4B5536CD88", "0F".repeat(16));
+        let page = pairing_page(&code).unwrap();
+        assert!(page.contains("<svg"));
+        assert!(page.contains("c78d6fa1 702fb76f 4ad17f4b 5536cd88"));
+        assert!(!page.contains("<?xml"));
     }
 
     #[test]

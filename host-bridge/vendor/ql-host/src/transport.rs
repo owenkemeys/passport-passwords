@@ -17,6 +17,10 @@ pub(crate) struct Link {
 }
 
 impl Transport {
+    /// Where to put a record that goes over the link as it is, outside QL: the USB relay takes the
+    /// ones it knows (a pairing code to show) instead of passing them to Passport.
+    pub fn plain_sender(&self) -> async_channel::Sender<Vec<u8>> { self.outgoing.clone() }
+
     /// A transport over a link the caller runs, which invites name as `invite_transport`
     pub(crate) fn new(invite_transport: ql_invite_code::Transport) -> (Transport, Link) {
         let (outgoing, outgoing_link) = async_channel::unbounded();

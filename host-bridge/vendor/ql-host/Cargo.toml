@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Foundation Devices, Inc. <hello@foundation.xyz>
 # SPDX-License-Identifier: MIT OR Apache-2.0
 #
-# Vendored from KeyOS-dev PR 2447 (b18d640) utils/ql-host, library only, with one addition:
+# Vendored from KeyOS-dev PR 2447 (b18d640) utils/ql-host, library only, with two additions:
 # `Transport::framed` (src/framed.rs), a transport over a length-prefixed byte stream, so the
-# session runs on the box while a relay next to the USB port only moves opaque records.
+# session runs on the box while a relay next to the USB port only moves opaque records; and
+# `Transport::plain_sender`, for a record to that relay outside QL (a pairing code to show).
 
 [package]
 name = "ql-host"

@@ -13,6 +13,7 @@ license = "GPL-3.0-or-later"
 [dependencies]
 rusb = "0.9"
 socket2 = "0.5"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 
 # libusb is vendored on Windows so the cross-build does not need a prebuilt Windows libusb.
 [target.'cfg(windows)'.dependencies]

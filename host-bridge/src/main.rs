@@ -43,6 +43,9 @@ const DEFAULT_RELAY: &str = "ssh -o BatchMode=yes -o ConnectTimeout=30 -o Server
 /// /workspace/prime-ql-autofill/passport-passwords/extension.
 const DEFAULT_EXTENSION_ORIGIN: &str = "chrome-extension://hmhfapggphalabfmcdkkocjgbggbhilf";
 
+/// Prefix of the record that asks the USB relay to show a pairing code (see ql-usb-relay)
+const SHOW_QR: &[u8] = b"ql-usb-relay-show-qr:";
+
 /// How long a shown invite stays usable
 const INVITE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
@@ -77,7 +80,7 @@ enum Command {
         name: String,
     },
     /// Show a code for Passport to scan (Settings > Quantum Link > Connect new peer > Scan a code),
-    /// and pair once it did. The code goes from this computer's screen to Passport's camera only.
+    /// and pair once it did. The USB relay opens the code in a browser on its computer.
     Invite {
         /// Where to write the code as a QR image, to show to Passport
         #[arg(long, default_value = "/workspace/prime-ql-autofill/pairing-qr.png")]
@@ -186,12 +189,15 @@ async fn invite(
     qr_png: &Path,
 ) -> Result<()> {
     let mut state = load(path)?;
-    let (code, pairing) = Session::invite(
-        open_transport(relay, connect, acceptor).await?,
-        state.identity.clone(),
-    );
+    let transport = open_transport(relay, connect, acceptor).await?;
+    let plain = transport.plain_sender();
+    let (code, pairing) = Session::invite(transport, state.identity.clone());
     write_qr_png(&code, qr_png)?;
     println!("Pairing QR written to {}", qr_png.display());
+    // The USB relay runs on the computer the Prime is plugged into: it opens the code there in a
+    // browser, so the user scans it from that screen.
+    plain.try_send([SHOW_QR, code.as_bytes()].concat()).ok();
+    println!("Asked the USB relay to show the code on its computer.");
     println!(
         "On Passport: Settings > Quantum Link > Connect new peer > Scan a code, then scan it."
     );
@@ -225,7 +231,9 @@ async fn invite(
 }
 
 fn write_qr_png(code: &str, path: &Path) -> Result<()> {
-    let qr = qrcode::QrCode::new(code.as_bytes()).context("encoding the invite as a QR code")?;
+    // Low error correction: the smallest code, with the biggest modules, for a screen or a chat.
+    let qr = qrcode::QrCode::with_error_correction_level(code.as_bytes(), qrcode::EcLevel::L)
+        .context("encoding the invite as a QR code")?;
     let image = qr
         .render::<image::Luma<u8>>()
         .min_dimensions(600, 600)
