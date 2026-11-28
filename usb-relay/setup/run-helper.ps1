@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Foundation Devices, Inc. <hello@foundation.xyz>
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Runs the Passport Prime USB helper. The launcher starts it in a hidden window with -LogFile; stop it
+# Runs the Passport Prime USB helper. The launcher starts it in a hidden window with -LogFile (this
+# script's lines go there, the helper's own to ql-usb-relay.log beside it); stop it
 # with `Stop-Process -Name ql-usb-relay` (run in a window of its own, Ctrl+C works too). Either way it
 # removes its tailnet forward on the way out. Nothing is installed as a service and no firewall rule
 # is touched.
@@ -53,6 +54,15 @@ if ($Test) { $flags += '--dial-only' }
 
 # The helper reports on stderr; that is output here, not an error.
 function Run-Helper {
+    if ($LogFile) {
+        # Windows PowerShell holds a piped program's stderr back until it exits, so when hidden the
+        # helper writes straight to a log of its own, line by line.
+        $helperLog = Join-Path (Split-Path $LogFile) 'ql-usb-relay.log'
+        Write-Host "The helper's own output goes to $helperLog"
+        $p = Start-Process $helper -ArgumentList $args -NoNewWindow -Wait -PassThru -RedirectStandardError $helperLog
+        $global:LASTEXITCODE = $p.ExitCode
+        return
+    }
     $ErrorActionPreference = 'Continue'
     & $helper @args 2>&1 | ForEach-Object { "$_" }
 }
