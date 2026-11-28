@@ -4,7 +4,7 @@
 #
 # Puts the Passport Prime USB helper in ~/.local/share/foundation-prime-helper (macOS and Linux).
 # No service, no firewall change, no sudo. Give it a prebuilt binary, or it builds from source
-# with cargo. Nothing is started.
+# with cargo. Nothing is started. Exits non-zero only if installing failed.
 #   install-helper.sh [--bin /path/to/ql-usb-relay] [--sha256 HEX] [--src /path/to/usb-relay]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -32,4 +32,5 @@ echo "Installed to $dest"
 if [ "$(uname)" = Linux ] && [ ! -e /etc/udev/rules.d/70-passport-prime.rules ]; then
   echo "Linux: if --list below says it cannot open the Prime, install setup/70-passport-prime.rules into /etc/udev/rules.d/ (needs sudo) and replug the Prime."
 fi
-"$dest/ql-usb-relay" --list
+# Only a report: the Prime may not be plugged in yet, and the test mode doesn't need it.
+"$dest/ql-usb-relay" --list || echo "The Prime isn't visible yet; plug it in and unlock it before the real start (the --test start doesn't need it)."
