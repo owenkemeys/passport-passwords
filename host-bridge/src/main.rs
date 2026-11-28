@@ -26,7 +26,9 @@ use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use futures_util::{SinkExt, StreamExt};
 use ql_codec::{Decode, Encode};
+use ql_common::ResetCode;
 use ql_host::{PeerBundle, QlIdentity, Session, StreamOptions, Transport};
+use ql_runtime::{QlStreamError, ResetOrigin};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::{
@@ -113,7 +115,9 @@ struct State {
 }
 
 fn main() -> Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+        .format_timestamp_millis()
+        .init();
     let cli = Cli::parse();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -154,7 +158,14 @@ async fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Invite { qr_png } => {
-            invite(&path, &relay, connect.as_deref(), acceptor.as_deref(), &qr_png).await
+            invite(
+                &path,
+                &relay,
+                connect.as_deref(),
+                acceptor.as_deref(),
+                &qr_png,
+            )
+            .await
         }
         Command::Probe => probe(&relay, connect.as_deref(), acceptor.is_some()).await,
         Command::DialTest => dial_test(&relay, connect.as_deref(), acceptor.as_deref()).await,
@@ -340,7 +351,8 @@ impl Acceptor {
             .await
             .context("no USB relay dialed in; start `ql-usb-relay --connect` on the computer the Passport is plugged into")??;
         loop {
-            let pending = tokio::time::timeout(Duration::from_millis(200), self.listener.accept()).await;
+            let pending =
+                tokio::time::timeout(Duration::from_millis(200), self.listener.accept()).await;
             match pending {
                 Ok(Ok((newer, newer_from))) => {
                     log::info!("USB relay redialed from {newer_from}; dropping the older connection from {from}");
@@ -359,8 +371,12 @@ impl Acceptor {
 
 fn allowed_listen_ip(ip: std::net::IpAddr) -> bool {
     match ip {
-        std::net::IpAddr::V4(ip) => ip.is_loopback() || (ip.octets()[0] == 100 && (64..=127).contains(&ip.octets()[1])),
-        std::net::IpAddr::V6(ip) => ip.is_loopback() || ip.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+        std::net::IpAddr::V4(ip) => {
+            ip.is_loopback() || (ip.octets()[0] == 100 && (64..=127).contains(&ip.octets()[1]))
+        }
+        std::net::IpAddr::V6(ip) => {
+            ip.is_loopback() || ip.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0]
+        }
     }
 }
 
@@ -368,7 +384,9 @@ fn keepalive(stream: &TcpStream) {
     let keepalive = socket2::TcpKeepalive::new()
         .with_time(Duration::from_secs(30))
         .with_interval(Duration::from_secs(10));
-    socket2::SockRef::from(stream).set_tcp_keepalive(&keepalive).ok();
+    socket2::SockRef::from(stream)
+        .set_tcp_keepalive(&keepalive)
+        .ok();
 }
 
 fn open_relay(relay: &str) -> Result<Transport> {
@@ -500,7 +518,7 @@ fn save(path: &Path, state: &State) -> Result<()> {
     Ok(())
 }
 
-/// The QLv2 session to Passport, opened on demand and replaced after a failure
+/// The QLv2 session to Passport, opened on demand and replaced once it is gone
 struct Link {
     identity: QlIdentity,
     peer: PeerBundle,
@@ -508,16 +526,73 @@ struct Link {
     connect: Option<String>,
     acceptor: Option<Rc<Acceptor>>,
     allowed_origin: String,
-    session: RefCell<Option<Rc<Session>>>,
+    session: RefCell<Option<Live>>,
+}
+
+/// A connected session, and a watch that marks it gone when Passport or the link drops it
+struct Live {
+    session: Rc<Session>,
+    up: Rc<std::cell::Cell<bool>>,
+    watch: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.watch.abort();
+    }
+}
+
+/// Shown to the extension and the agent when the Passwords app isn't running on Passport
+const OPEN_THE_APP: &str = "Open the Passwords app on your Passport Prime, then try again";
+
+/// Why a request to the Passwords app failed, and what that means for the session
+#[derive(Debug, PartialEq)]
+enum Failure {
+    /// Passport has no Passwords app running to take the request. The session is fine.
+    AppNotOpen,
+    /// Passport refused the request: this computer may not reach the Passwords app (any more).
+    Refused,
+    /// The session was gone, or went while the request waited.
+    NoSession,
+    /// Anything else, after which the session can't be trusted.
+    Lost(String),
+}
+
+fn classify(error: &ql_rpc::RpcError<QlStreamError>) -> Failure {
+    match error {
+        ql_rpc::RpcError::Transport(QlStreamError::StreamReset {
+            code,
+            origin: ResetOrigin::Peer,
+        }) if *code == ResetCode::UNKNOWN_ROUTE => Failure::AppNotOpen,
+        ql_rpc::RpcError::Transport(QlStreamError::StreamReset {
+            code,
+            origin: ResetOrigin::Peer,
+        }) if *code == ResetCode::REFUSED => Failure::Refused,
+        ql_rpc::RpcError::Transport(QlStreamError::NoSession) => Failure::NoSession,
+        other => Failure::Lost(format!("{other:?}")),
+    }
 }
 
 impl Link {
     async fn session(&self) -> Result<Rc<Session>> {
-        if let Some(session) = self.session.borrow().as_ref() {
-            return Ok(session.clone());
+        if let Some(live) = self.session.borrow().as_ref() {
+            if live.up.get() {
+                return Ok(live.session.clone());
+            }
+        }
+        if self.session.borrow_mut().take().is_some() {
+            log::info!(
+                "the session to {} is gone; connecting again",
+                self.peer.name
+            );
         }
         log::info!("connecting to {} through the USB relay", self.peer.name);
-        let transport = open_transport(&self.relay, self.connect.as_deref(), self.acceptor.as_deref()).await?;
+        let transport = open_transport(
+            &self.relay,
+            self.connect.as_deref(),
+            self.acceptor.as_deref(),
+        )
+        .await?;
         let session = Session::connect(transport, self.identity.clone(), self.peer.clone())
             .await
             .context("connecting to Passport")?;
@@ -531,7 +606,28 @@ impl Link {
             .context("asking for access to the Passwords app")?;
         log::info!("connected, with access to the Passwords app");
         let session = Rc::new(session);
-        *self.session.borrow_mut() = Some(session.clone());
+        let up = Rc::new(std::cell::Cell::new(true));
+        let watch = tokio::task::spawn_local({
+            let (session, up) = (session.clone(), up.clone());
+            async move {
+                loop {
+                    match session.next_status().await {
+                        Some(ql_host::PeerStatus::Connected)
+                        | Some(ql_host::PeerStatus::Initiator) => {}
+                        status => {
+                            log::info!("Passport session ended ({status:?}); the next request connects again");
+                            up.set(false);
+                            return;
+                        }
+                    }
+                }
+            }
+        });
+        *self.session.borrow_mut() = Some(Live {
+            session: session.clone(),
+            up,
+            watch,
+        });
         Ok(session)
     }
 
@@ -539,18 +635,33 @@ impl Link {
         self.session.borrow_mut().take();
     }
 
-    /// Carries one JSON request to the Passwords app, and returns its JSON response.
+    /// Carries one JSON request to the Passwords app, and returns its JSON response. A failed
+    /// request is not sent again: it may have reached Passport (a release prompt) before the link
+    /// went. The next request connects again if the session is gone.
     async fn call(&self, json: String) -> Result<String> {
-        let session = self.session().await?;
+        let id = request_id(&json);
+        let method = request_method(&json);
+        let session = self.session().await.context("Passport not connected")?;
+        log::info!("request {id} ({method}) sent to Passport");
         let result = session
             .rpc()
             .request::<RequestBridgeFrame>(&BridgeFrame { json }, StreamOptions::default())
             .await;
-        match result {
-            Ok(response) => Ok(response.json),
-            Err(error) => {
+        let error = match result {
+            Ok(response) => return Ok(response.json),
+            Err(error) => error,
+        };
+        match classify(&error) {
+            // The session stays: the next request goes through once the app is open.
+            Failure::AppNotOpen => bail!(OPEN_THE_APP),
+            Failure::Refused => {
+                // Asking again on the next connect lets the user allow it on Passport.
                 self.drop_session();
-                bail!("Passport not connected: {error:?}")
+                bail!("Passport refused: allow this computer to use the Passwords app on Passport, then try again")
+            }
+            Failure::NoSession | Failure::Lost(_) => {
+                self.drop_session();
+                bail!("Passport not connected ({error}), try again")
             }
         }
     }
@@ -632,6 +743,19 @@ fn request_id(json: &str) -> String {
         .to_string()
 }
 
+/// The request's `method`, for the log (a name from the extension's protocol, never a value)
+fn request_method(json: &str) -> String {
+    json.split_once("\"method\"")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map(|(method, _)| method)
+        .filter(|method| {
+            method.len() <= 40 && method.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+        })
+        .unwrap_or("unknown")
+        .to_string()
+}
+
 fn error_reply(id: &str, code: i32, message: &str) -> String {
     let message: String = message
         .chars()
@@ -667,6 +791,196 @@ fn ensure_loopback(address: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the stand-in Passport does with the next request to the Passwords app
+    #[derive(Clone, Copy)]
+    enum Answer {
+        /// Reset it as KeyOS does when the Passwords app isn't running
+        AppNotOpen,
+        /// Answer it, echoing the request
+        Echo,
+        /// Drop the link to the bridge, as when the helper or the USB cable goes
+        DropLink,
+    }
+
+    /// A stand-in Passport behind a stand-in USB helper on 127.0.0.1: it takes the bridge's
+    /// connections, grants access to the Passwords app, and answers requests from `script`.
+    /// Returns the helper's address, the bridge's identity and the peer bundle it paired with,
+    /// and a count of the connections the helper took.
+    async fn stand_in_passport(
+        script: Vec<Answer>,
+    ) -> (String, QlIdentity, PeerBundle, Rc<std::cell::Cell<usize>>) {
+        let bridge = ql_host::generate_identity("bridge under test");
+        let passport = ql_host::generate_identity("stand-in Passport");
+        // Pair once over an in-memory link, as `invite` does over the helper.
+        let (a, b) = tokio::io::duplex(64 * 1024);
+        let (ar, aw) = tokio::io::split(a);
+        let (br, bw) = tokio::io::split(b);
+        let (code, invited) = Session::invite(Transport::framed(ar, aw), passport.clone());
+        let pairing = Session::pair(Transport::framed(br, bw), bridge.clone(), &code);
+        let ((passport_side, bridge_bundle), (bridge_side, passport_bundle)) = {
+            let (x, y) = tokio::join!(invited, pairing);
+            (x.unwrap(), y.unwrap())
+        };
+        passport_side.close().await;
+        bridge_side.close().await;
+
+        let helper = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = helper.local_addr().unwrap().to_string();
+        let connections = Rc::new(std::cell::Cell::new(0));
+        let script = Rc::new(RefCell::new(std::collections::VecDeque::from(script)));
+        let count = connections.clone();
+        tokio::task::spawn_local(async move {
+            loop {
+                let (stream, _) = helper.accept().await.unwrap();
+                count.set(count.get() + 1);
+                let (reader, writer) = stream.into_split();
+                let session = Session::connect(
+                    Transport::framed(reader, writer),
+                    passport.clone(),
+                    bridge_bundle.clone(),
+                )
+                .await
+                .unwrap();
+                let script = script.clone();
+                tokio::task::spawn_local(async move {
+                    let access = {
+                        let mut key = Vec::new();
+                        ql_rpc::RpcRouteKey::encode(
+                            &<system_rpc::RequestPeerPermissions as ql_rpc::Route>::key(),
+                            &mut key,
+                        );
+                        key
+                    };
+                    while let Some((info, mut stream)) = session.next_incoming().await {
+                        let mut request = Vec::new();
+                        loop {
+                            let chunk = stream.reader.read().await.unwrap();
+                            if chunk.is_empty() {
+                                break;
+                            }
+                            request.extend_from_slice(&chunk);
+                        }
+                        let response = if *info.header == *access {
+                            system_rpc::PeerPermissionsResponse::Updated.encode_vec()
+                        } else {
+                            match script.borrow_mut().pop_front().unwrap_or(Answer::Echo) {
+                                Answer::AppNotOpen => {
+                                    stream.writer.reset(ResetCode::UNKNOWN_ROUTE);
+                                    continue;
+                                }
+                                Answer::DropLink => return session.close().await,
+                                Answer::Echo => {
+                                    let frame =
+                                        BridgeFrame::decode_bytes(request.as_slice()).unwrap();
+                                    BridgeFrame { json: frame.json }.encode_vec()
+                                }
+                            }
+                        };
+                        stream
+                            .writer
+                            .write(bytes::Bytes::from(response))
+                            .await
+                            .unwrap();
+                        stream.writer.finish().await.ok();
+                    }
+                });
+            }
+        });
+        (address, bridge, passport_bundle, connections)
+    }
+
+    fn link_to(address: String, identity: QlIdentity, peer: PeerBundle) -> Link {
+        Link {
+            identity,
+            peer,
+            relay: String::new(),
+            connect: Some(address),
+            acceptor: None,
+            allowed_origin: DEFAULT_EXTENSION_ORIGIN.into(),
+            session: RefCell::new(None),
+        }
+    }
+
+    const REQUEST: &str = r#"{"id":"7","method":"release_credential","params":{}}"#;
+
+    #[test]
+    fn app_not_open_keeps_the_session_and_the_next_request_goes_through() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        tokio::task::LocalSet::new().block_on(&runtime, async {
+            let (address, bridge, passport, connections) =
+                stand_in_passport(vec![Answer::AppNotOpen, Answer::Echo]).await;
+            let link = link_to(address, bridge, passport);
+
+            let error = link.call(REQUEST.into()).await.unwrap_err();
+            assert_eq!(format!("{error:#}"), OPEN_THE_APP);
+            // What the extension (and the agent) is told
+            assert_eq!(
+                error_reply("7", 99, &format!("{error:#}")),
+                format!(r#"{{"id":"7","error":{{"code":99,"message":"{OPEN_THE_APP}"}}}}"#)
+            );
+
+            assert_eq!(link.call(REQUEST.into()).await.unwrap(), REQUEST);
+            assert_eq!(connections.get(), 1, "the session should have stayed up");
+        });
+    }
+
+    #[test]
+    fn a_lost_link_is_replaced_on_the_next_request() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        tokio::task::LocalSet::new().block_on(&runtime, async {
+            let (address, bridge, passport, connections) =
+                stand_in_passport(vec![Answer::Echo, Answer::DropLink, Answer::Echo]).await;
+            let link = link_to(address, bridge, passport);
+
+            assert_eq!(link.call(REQUEST.into()).await.unwrap(), REQUEST);
+            let error = link.call(REQUEST.into()).await.unwrap_err();
+            assert!(
+                format!("{error:#}").contains("Passport not connected"),
+                "{error:#}"
+            );
+            assert_eq!(link.call(REQUEST.into()).await.unwrap(), REQUEST);
+            assert_eq!(connections.get(), 2);
+        });
+    }
+
+    #[test]
+    fn tells_the_reset_reasons_apart() {
+        let reset = |code| {
+            ql_rpc::RpcError::Transport(QlStreamError::StreamReset {
+                code,
+                origin: ResetOrigin::Peer,
+            })
+        };
+        assert_eq!(
+            classify(&reset(ResetCode::UNKNOWN_ROUTE)),
+            Failure::AppNotOpen
+        );
+        assert_eq!(classify(&reset(ResetCode::REFUSED)), Failure::Refused);
+        assert_eq!(
+            classify(&ql_rpc::RpcError::Transport(QlStreamError::NoSession)),
+            Failure::NoSession
+        );
+        assert!(matches!(
+            classify(&reset(ResetCode::DISCONNECTED)),
+            Failure::Lost(_)
+        ));
+    }
+
+    #[test]
+    fn logs_the_method_name_only() {
+        assert_eq!(request_method(REQUEST), "release_credential");
+        assert_eq!(
+            request_method(r#"{"id":"1","method":"x\"; secret"}"#),
+            "unknown"
+        );
+    }
 
     #[test]
     fn finds_the_request_id() {

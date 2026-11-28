@@ -21,7 +21,20 @@ log = "0.4"
 # ql-host from KeyOS-dev PR 2447, vendored with a framed (relay) transport; see vendor/ql-host.
 ql-host = { path = "vendor/ql-host" }
 ql-codec = { git = "https://github.com/Foundation-Devices/quantum-link.git", rev = "f4608ebc4c551a2dffdf57581a9d687512929fa0", features = ["derive"] }
+# The same revision ql-host uses, to tell a stream reset's reason apart.
+ql-common = { git = "https://github.com/Foundation-Devices/quantum-link.git", rev = "f4608ebc4c551a2dffdf57581a9d687512929fa0" }
+ql-rpc = { git = "https://github.com/Foundation-Devices/quantum-link.git", rev = "f4608ebc4c551a2dffdf57581a9d687512929fa0" }
+ql-runtime = { git = "https://github.com/Foundation-Devices/quantum-link.git", rev = "f4608ebc4c551a2dffdf57581a9d687512929fa0", features = ["rpc", "log"] }
 tokio = { version = "1.44", features = ["rt", "net", "time", "macros", "process", "io-util"] }
 tokio-tungstenite = "0.21"
 socket2 = { version = "0.5", features = ["all"] }
 vaults-bridge-ql = { path = "../ql-routes" }
+
+[dev-dependencies]
+# A stand-in Passport for the tests: answers the access request, resets streams like KeyOS does.
+bytes = "1"
+system-rpc = { path = "../.foundation-sdk/current/lib/keyos/api/ql/rpc" }
+
+[profile.release]
+# A panic anywhere ends the process, so a broken bridge never keeps holding the extension's port.
+panic = "abort"
