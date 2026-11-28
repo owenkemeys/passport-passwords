@@ -108,9 +108,16 @@ fn run() -> io::Result<()> {
             (Some(address), None) => dial_test(dial(&address)?),
             (None, Some(address)) => {
                 let listener = listen_on(&address)?;
-                let (stream, from) = listener.accept()?;
-                eprintln!("ql-usb-relay: connection from {from}");
-                dial_test(stream)
+                // A bare reachability probe (a port check) connects and leaves; keep waiting
+                // until a real test record has made the round trip.
+                loop {
+                    let (stream, from) = listener.accept()?;
+                    eprintln!("ql-usb-relay: connection from {from}");
+                    match dial_test(stream) {
+                        Ok(()) => return Ok(()),
+                        Err(error) => eprintln!("ql-usb-relay: that connection was not a test ({error}); still waiting"),
+                    }
+                }
             }
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidInput,

@@ -31,7 +31,13 @@ function Find-Tailscale {
     throw 'Tailscale is not installed on this computer.'
 }
 $ts = Find-Tailscale
-$status = & $ts status --json | ConvertFrom-Json
+
+# tailscale reports errors on stderr; PowerShell must not turn that into a stop.
+function Ts {
+    $ErrorActionPreference = 'Continue'
+    & $ts @args 2>&1 | ForEach-Object { "$_" }
+}
+$status = (Ts status --json) -join "`n" | ConvertFrom-Json
 if ($status.BackendState -ne 'Running') { throw "Tailscale is not connected (state: $($status.BackendState)). Connect it first." }
 $name = $status.Self.DNSName.TrimEnd('.')
 $ip = $status.Self.TailscaleIPs | Where-Object { $_ -notmatch ':' } | Select-Object -First 1
@@ -56,13 +62,13 @@ if ($Direct) {
 }
 
 # Serve mode. Clear a leftover entry from a window that was closed without cleaning up.
-& $ts serve "--tcp=$Port" off 2>$null | Out-Null
-& $ts serve --bg --tcp $Port "tcp://127.0.0.1:$Port"
+[void](Ts serve "--tcp=$Port" off)
+Ts serve --bg --tcp $Port "tcp://127.0.0.1:$Port"
 if ($LASTEXITCODE -ne 0) { throw "tailscale serve failed (exit $LASTEXITCODE); try -Direct" }
 Write-Host "Tailscale now forwards tailnet port $Port to this helper. Your bot reaches it as ${name}:$Port"
 try {
     Run-Helper @flags --listen "127.0.0.1:$Port"
 } finally {
-    & $ts serve "--tcp=$Port" off 2>$null | Out-Null
+    [void](Ts serve "--tcp=$Port" off)
     Write-Host "Removed the tailnet forward for port $Port."
 }

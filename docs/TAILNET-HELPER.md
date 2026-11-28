@@ -35,7 +35,7 @@ inbound, and is kept for that.
 | Piece | Status | Real or stand-in |
 | --- | --- | --- |
 | `ql-usb-relay` `--listen` / `--connect` with redial, newest connection wins, stale-claim handling | works | real (users run it) |
-| `run-helper.*` (serve mode, cleanup on exit) and `install-helper.*` | works on Linux and Windows parse; Windows serve not yet run | real, ships with the plugin |
+| `run-helper.*` (serve mode, cleanup on exit) and `install-helper.*` | works on Linux and Windows (serve run without admin) | real, ships with the plugin |
 | Bridge `--accept` / `--connect` | works | real |
 | `bot-side.sh` | works | real, becomes a plugin script |
 | `SKILL.md` | draft | real once the plugin exists |
@@ -58,4 +58,5 @@ inbound, and is kept for that.
 - Real tailnet: box to Jarvis through `tailscale serve` onto a loopback helper, by name: `dial-test ok`.
 - Real tailnet: Jarvis and the box could not connect to the box's own listener (Shields Up).
 - Windows: `ql-usb-relay.exe` install with checksum, refusal of non-Tailscale addresses, loopback listen and echo.
-- Not tested: a fill through the new path (needs a Prime prompt), `tailscale serve` on the laptop, macOS.
+- Windows laptop, real tailnet: `run-helper.ps1 -Test` (no admin) published port 19876 with `tailscale serve`; the box dialed personalos:19876 and `dial-test ok`; the serve entry was removed on exit.
+- Not tested: a fill through the new path (needs a Prime prompt), macOS.
