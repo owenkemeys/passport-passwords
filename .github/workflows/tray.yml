@@ -38,20 +38,23 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get install -y xvfb
-          arch=$(uname -m); t=$(mktemp -d); mkdir -p "$t/app" "$t/home"
-          curl -fsSL -o "$t/app/ql-usb-relay" "https://github.com/owenkemeys/passport-passwords/releases/download/agents-helper-v0.4.0/ql-usb-relay-linux-$arch"
+          t=$(mktemp -d); mkdir -p "$t/app" "$t/home"
+          # A stand-in for ql-usb-relay that says what the real one says when it starts listening: this
+          # tests the tray app, not the helper (whose released Linux build needs a newer glibc than 22.04).
+          printf '#!/bin/sh\necho "ql-usb-relay: listening on 127.0.0.1:19876 (Tailscale or loopback only)" >&2\nexec sleep 600\n' > "$t/app/ql-usb-relay"
           chmod +x "$t/app/ql-usb-relay"; cp target/release/passport-prime-helper "$t/app/"
           HOME="$t/home" xvfb-run -a "$t/app/passport-prime-helper" > "$t/tray.out" 2>&1 &
           for i in $(seq 1 40); do grep -q "listening on 127.0.0.1:19876" "$t/app/ql-usb-relay.log" 2>/dev/null && break; sleep 0.5; done
           cat "$t/app/ql-usb-relay.log" "$t/tray.out" || true
           grep -q "listening on 127.0.0.1:19876" "$t/app/ql-usb-relay.log"
-          pgrep -f "$t/app/ql-usb-relay --listen 127.0.0.1:19876 --tailnet-serve"
+          pgrep -f "$t/app/ql-usb-relay --listen 127.0.0.1:19876 --tailnet-serve" > /dev/null
           grep -q "Exec=\"$t/app/passport-prime-helper\"" "$t/home/.local/share/applications/passport-prime-helper.desktop"
           test -s "$t/app/passport-prime-helper.png"
           test ! -e "$t/home/.config/autostart/passport-prime-helper.desktop"
           HOME="$t/home" timeout 10 xvfb-run -a "$t/app/passport-prime-helper"
           [ "$(pgrep -fc "$t/app/ql-usb-relay --listen")" = 1 ]
           pkill -f "$t/app/passport-prime-helper"; pkill -f "$t/app/ql-usb-relay" || true
+          echo "ok: tray started the helper, added its menu entry and icon, no autostart entry, one copy only"
       - name: Name and checksum
         shell: bash
         run: |
