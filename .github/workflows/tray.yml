@@ -1,0 +1,67 @@
+name: Tray app
+
+on:
+  pull_request:
+    paths: ["tray/**", ".github/workflows/tray.yml"]
+  push:
+    paths: ["tray/**", ".github/workflows/tray.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: passport-prime-helper-windows-x86_64.exe
+            built: passport-prime-helper.exe
+          - os: ubuntu-22.04
+            name: passport-prime-helper-linux-x86_64
+            built: passport-prime-helper
+          - os: ubuntu-22.04-arm
+            name: passport-prime-helper-linux-aarch64
+            built: passport-prime-helper
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: tray
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux libraries (GTK for the tray menu, AppIndicator, libusb)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libayatana-appindicator3-dev libxdo-dev libusb-1.0-0-dev
+      - run: cargo fmt --check
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Linux smoke test (starts under a virtual display, runs the helper, adds its menu entry, one copy only)
+        if: runner.os == 'Linux'
+        run: |
+          set -x; sudo apt-get install -y xvfb
+          t=$(mktemp -d); mkdir -p "$t/app" "$t/home"
+          # A stand-in for ql-usb-relay that says what the real one says when it starts listening: this
+          # tests the tray app, not the helper (whose released Linux build needs a newer glibc than 22.04).
+          printf '#!/bin/sh\necho "ql-usb-relay: listening on 127.0.0.1:19876 (Tailscale or loopback only)" >&2\nsleep 600\n' > "$t/app/ql-usb-relay"
+          chmod +x "$t/app/ql-usb-relay"; cp target/release/passport-prime-helper "$t/app/"
+          HOME="$t/home" xvfb-run -a "$t/app/passport-prime-helper" > "$t/tray.out" 2>&1 &
+          for i in $(seq 1 40); do grep -q "listening on 127.0.0.1:19876" "$t/app/ql-usb-relay.log" 2>/dev/null && break; sleep 0.5; done
+          cat "$t/app/ql-usb-relay.log" "$t/tray.out" || true
+          grep -q "listening on 127.0.0.1:19876" "$t/app/ql-usb-relay.log"
+          pgrep -f "$t/app/ql-usb-relay --listen 127.0.0.1:19876 --tailnet-serve" > /dev/null
+          grep -q "Exec=\"$t/app/passport-prime-helper\"" "$t/home/.local/share/applications/passport-prime-helper.desktop"
+          test -s "$t/app/passport-prime-helper.png"
+          test ! -e "$t/home/.config/autostart/passport-prime-helper.desktop"
+          HOME="$t/home" timeout 10 xvfb-run -a "$t/app/passport-prime-helper"
+          [ "$(pgrep -fc "$t/app/ql-usb-relay --listen")" = 1 ]
+          pkill -f "$t/app/passport-prime-helper"; pkill -f "$t/app/ql-usb-relay" || true
+          echo "ok: tray started the helper, added its menu entry and icon, no autostart entry, one copy only"
+      - name: Name and checksum
+        shell: bash
+        run: |
+          mkdir -p ../out
+          cp "target/release/${{ matrix.built }}" "../out/${{ matrix.name }}"
+          cd ../out && (sha256sum "${{ matrix.name }}" || shasum -a 256 "${{ matrix.name }}") | tee "${{ matrix.name }}.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: out/*
