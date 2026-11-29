@@ -1,0 +1,46 @@
+name: Tray app
+
+on:
+  pull_request:
+    paths: ["tray/**", ".github/workflows/tray.yml"]
+  push:
+    paths: ["tray/**", ".github/workflows/tray.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: passport-prime-helper-windows-x86_64.exe
+            built: passport-prime-helper.exe
+          - os: ubuntu-22.04
+            name: passport-prime-helper-linux-x86_64
+            built: passport-prime-helper
+          - os: ubuntu-22.04-arm
+            name: passport-prime-helper-linux-aarch64
+            built: passport-prime-helper
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: tray
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux libraries (GTK for the tray menu, AppIndicator, libusb)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libayatana-appindicator3-dev libxdo-dev libusb-1.0-0-dev
+      - run: cargo fmt --check
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Name and checksum
+        shell: bash
+        run: |
+          mkdir -p ../out
+          cp "target/release/${{ matrix.built }}" "../out/${{ matrix.name }}"
+          cd ../out && (sha256sum "${{ matrix.name }}" || shasum -a 256 "${{ matrix.name }}") | tee "${{ matrix.name }}.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: out/*

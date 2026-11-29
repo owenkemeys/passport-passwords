@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 Foundation Devices, Inc. <hello@foundation.xyz>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[package]
+name = "passport-prime-helper"
+version = "0.5.0"
+edition = "2021"
+description = "Tray app that runs the Passport Prime USB helper (ql-usb-relay) where the user can see and stop it"
+license = "GPL-3.0-or-later"
+
+[workspace]
+
+[dependencies]
+tray-icon = "0.27"
+tao = "0.38"
+
+[target.'cfg(windows)'.dependencies]
+rusb = { version = "0.9", features = ["vendored"] }
+winreg = "0.55"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+    "Win32_Security",
+] }
+
+[target.'cfg(not(windows))'.dependencies]
+rusb = "0.9"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
