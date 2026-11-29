@@ -41,7 +41,7 @@ jobs:
           t=$(mktemp -d); mkdir -p "$t/app" "$t/home"
           # A stand-in for ql-usb-relay that says what the real one says when it starts listening: this
           # tests the tray app, not the helper (whose released Linux build needs a newer glibc than 22.04).
-          printf '#!/bin/sh\necho "ql-usb-relay: listening on 127.0.0.1:19876 (Tailscale or loopback only)" >&2\nexec sleep 600\n' > "$t/app/ql-usb-relay"
+          printf '#!/bin/sh\necho "ql-usb-relay: listening on 127.0.0.1:19876 (Tailscale or loopback only)" >&2\nsleep 600\n' > "$t/app/ql-usb-relay"
           chmod +x "$t/app/ql-usb-relay"; cp target/release/passport-prime-helper "$t/app/"
           HOME="$t/home" xvfb-run -a "$t/app/passport-prime-helper" > "$t/tray.out" 2>&1 &
           for i in $(seq 1 40); do grep -q "listening on 127.0.0.1:19876" "$t/app/ql-usb-relay.log" 2>/dev/null && break; sleep 0.5; done
