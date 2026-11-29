@@ -70,11 +70,38 @@ pub fn set(on: bool, exe: &Path) -> io::Result<()> {
     }
 }
 
-/// The freedesktop entry used both for the applications menu and for autostart.
+/// The freedesktop entry used both for the applications menu and for autostart. Its icon is the
+/// Foundation logo, written next to the program.
 #[cfg(not(windows))]
 pub fn desktop_entry(exe: &Path) -> String {
     format!(
-        "[Desktop Entry]\nType=Application\nName=Passport Prime Helper\nComment=Lets your agent reach your Passport Prime over USB\nExec=\"{}\"\nIcon=passport-prime-helper\nTerminal=false\nCategories=Utility;\n",
-        exe.display()
+        "[Desktop Entry]\nType=Application\nName=Passport Prime Helper\nComment=Lets your agent reach your Passport Prime over USB\nExec=\"{}\"\nIcon={}\nTerminal=false\nCategories=Utility;\n",
+        exe.display(),
+        exe.with_file_name("passport-prime-helper.png").display()
     )
+}
+
+/// Puts Passport Prime Helper in the applications menu, so the user can start it like any other
+/// app. Done at every start, so a moved or updated program keeps a working entry.
+#[cfg(not(windows))]
+pub fn add_to_applications_menu(exe: &Path) -> io::Result<()> {
+    std::fs::write(
+        exe.with_file_name("passport-prime-helper.png"),
+        include_bytes!("../assets/foundation.png"),
+    )?;
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/share")))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home folder"))?;
+    let dir = data.join("applications");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(
+        dir.join("passport-prime-helper.desktop"),
+        desktop_entry(exe),
+    )?;
+    // An autostart entry the user ticked earlier follows the program too.
+    if enabled() {
+        set(true, exe)?;
+    }
+    Ok(())
 }

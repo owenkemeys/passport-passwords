@@ -38,6 +38,8 @@ fn main() {
     };
     let exe = std::env::current_exe().expect("own path");
     let dir: PathBuf = exe.parent().expect("own folder").to_path_buf();
+    #[cfg(not(windows))]
+    startup::add_to_applications_menu(&exe).ok();
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     // The proxy goes behind a lock: the handlers must be Sync and are called from other threads.
