@@ -37,7 +37,7 @@ jobs:
       - name: Linux smoke test (starts under a virtual display, runs the helper, adds its menu entry, one copy only)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get install -y xvfb
+          set -x; sudo apt-get install -y xvfb
           t=$(mktemp -d); mkdir -p "$t/app" "$t/home"
           # A stand-in for ql-usb-relay that says what the real one says when it starts listening: this
           # tests the tray app, not the helper (whose released Linux build needs a newer glibc than 22.04).
