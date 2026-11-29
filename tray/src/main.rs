@@ -40,10 +40,15 @@ fn main() {
     let dir: PathBuf = exe.parent().expect("own folder").to_path_buf();
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
-    let proxy = event_loop.create_proxy();
-    MenuEvent::set_event_handler(Some(move |event| {
-        proxy.send_event(UserEvent::Menu(event)).ok();
-    }));
+    // The proxy goes behind a lock: the handlers must be Sync and are called from other threads.
+    let proxy = std::sync::Mutex::new(event_loop.create_proxy());
+    MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event| {
+        proxy
+            .lock()
+            .unwrap()
+            .send_event(UserEvent::Menu(event))
+            .ok();
+    })));
 
     let prime_line = MenuItem::new("Passport Prime: checking…", false, None);
     let helper_line = MenuItem::new("Starting…", false, None);
@@ -64,9 +69,13 @@ fn main() {
     ])
     .expect("tray menu");
 
-    let proxy = event_loop.create_proxy();
+    let proxy = std::sync::Mutex::new(event_loop.create_proxy());
     let relay = relay::Relay::start(&dir, move |now| {
-        proxy.send_event(UserEvent::Status(now)).ok();
+        proxy
+            .lock()
+            .unwrap()
+            .send_event(UserEvent::Status(now))
+            .ok();
     });
 
     let mut tray = None;
