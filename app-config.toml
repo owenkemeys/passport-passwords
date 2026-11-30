@@ -12,12 +12,14 @@ app-id = "0x50617373776f72647300000000000000"
 min-keyos-version = "1.5.0"
 signing-identity = "passwords"
 
+# Navigation messages this app sends (the system file picker, for Import). A top-level key, so it
+# must stay above the [tables]: under [publisher] it is silently ignored and Import fails.
+navigation-permissions = ["os/files/PickPaths"]
+
 [publisher]
 name = "Foundation Devices, Inc."
 contact-email = "hello@foundation.xyz"
 support-url = "https://foundation.xyz"
-
-navigation-permissions = ["os/files/PickPaths"]
 
 [permissions]
 "os/fs" = [
