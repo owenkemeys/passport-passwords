@@ -1,6 +1,6 @@
 #!/bin/bash
-# Keyless rendezvous for when the Prime is plugged into a laptop that can reach
-# a splice host outbound. Both sides dial that host; the laptop never listens.
+# STAND-IN, superseded by setup/bot-side.sh: keyless rendezvous for when neither side can be
+# dialed. Both sides dial a splice host outbound; the laptop never listens.
 # The splice (ql-byte-splice.py) forwards opaque bytes, bound to a Tailscale IP.
 #
 # Start the splice (one-off, not a service):

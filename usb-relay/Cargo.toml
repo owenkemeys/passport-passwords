@@ -3,7 +3,7 @@
 
 [package]
 name = "ql-usb-relay"
-version = "0.1.0"
+version = "0.4.0"
 edition = "2021"
 description = "Moves opaque QL records between Passport Prime's QL USB interface and stdio; holds no keys"
 license = "GPL-3.0-or-later"
@@ -12,6 +12,8 @@ license = "GPL-3.0-or-later"
 
 [dependencies]
 rusb = "0.9"
+socket2 = "0.5"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 
 # libusb is vendored on Windows so the cross-build does not need a prebuilt Windows libusb.
 [target.'cfg(windows)'.dependencies]
