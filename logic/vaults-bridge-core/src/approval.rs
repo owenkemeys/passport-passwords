@@ -51,6 +51,21 @@ pub struct ApprovalRequest {
     pub origin: String,
     pub username: String,
     pub request_nonce: u64,
+    /// Who is asking, for a release: the same two values the password's
+    /// "Released to" log records if the user approves. None for requests
+    /// that don't record a release (save, update, generate, import).
+    pub requester: Option<Requester>,
+}
+
+/// Who asked for a release, exactly as the "Released to" log will show it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Requester {
+    /// What asked for the password, as the requester reports it, e.g.
+    /// "Passwords extension" ("Unknown app" when it didn't say).
+    pub surface: String,
+    /// Name of the paired computer it came through, looked up on the device
+    /// from the QID Quantum Link authenticated ("Unknown peer" without one).
+    pub peer_name: String,
 }
 
 impl std::fmt::Debug for ApprovalRequest {
@@ -60,6 +75,7 @@ impl std::fmt::Debug for ApprovalRequest {
             .field("origin", &self.origin)
             .field("username", &"<redacted>")
             .field("request_nonce", &self.request_nonce)
+            .field("requester", &self.requester)
             .finish()
     }
 }

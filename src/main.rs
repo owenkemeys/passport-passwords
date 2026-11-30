@@ -3,6 +3,7 @@
 
 mod backup_flow;
 mod import_flow;
+mod local_time;
 mod master_key;
 mod persist;
 mod state;
@@ -89,6 +90,7 @@ fn app_main(_cx: AppContext, ui: AppWindow) {
     drop(master);
 
     let state = Arc::new(Mutex::new(AppState::new(keystore.clone(), ui.as_weak())));
+    local_time::init(state.clone());
     state.lock().unwrap().refresh_credentials();
 
     // Approval slot: drained on user tap.
@@ -139,6 +141,18 @@ fn app_main(_cx: AppContext, ui: AppWindow) {
         let state = state.clone();
         ui.global::<Callbacks>().on_refresh_list(move || {
             state.lock().unwrap().refresh_credentials();
+        });
+    }
+    {
+        let state = state.clone();
+        ui.global::<Callbacks>().on_opened_details(move || {
+            state.lock().unwrap().opened_details();
+        });
+    }
+    {
+        let state = state.clone();
+        ui.global::<Callbacks>().on_release_show_more(move || {
+            state.lock().unwrap().release_show_more();
         });
     }
 
@@ -655,6 +669,9 @@ impl Approver for SlintApprover {
                     action_label: action_label.into(),
                     origin: r.origin.into(),
                     username: r.username.into(),
+                    // Same values the "Released to" log records for this release.
+                    app: r.requester.as_ref().map(|q| q.surface.clone()).unwrap_or_default().into(),
+                    computer: r.requester.as_ref().map(|q| q.peer_name.clone()).unwrap_or_default().into(),
                 });
                 ui.global::<Navigate>()
                     .invoke_approval(NavigateOptions::default());

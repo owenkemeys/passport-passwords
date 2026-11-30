@@ -44,6 +44,30 @@ export component ApprovalPage inherits BasePage {
                         color: Palette.content-primary;
                     }
                 }
+
+                if Callbacks.approval.app != "": VerticalLayout {
+                    spacing: Size.sz1;
+                    TextSm {
+                        text: "Requesting App";
+                        color: Palette.content-tertiary;
+                    }
+                    TextMd {
+                        text: Callbacks.approval.app;
+                        color: Palette.content-primary;
+                    }
+                }
+
+                if Callbacks.approval.computer != "": VerticalLayout {
+                    spacing: Size.sz1;
+                    TextSm {
+                        text: "QuantumLink Peer";
+                        color: Palette.content-tertiary;
+                    }
+                    TextMd {
+                        text: Callbacks.approval.computer;
+                        color: Palette.content-primary;
+                    }
+                }
             }
 
             ButtonSection {
