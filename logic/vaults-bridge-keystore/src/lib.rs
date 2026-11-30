@@ -961,7 +961,10 @@ mod tests {
         assert_eq!(rec.last_used_at, 1_000 + (MAX_RELEASE_HISTORY + 2) as u64);
         let blob = ks.seal().unwrap();
         let opened = Keystore::open(b"test-master", &blob).unwrap();
-        assert_eq!(opened.records()[0].release_history.len(), MAX_RELEASE_HISTORY);
+        assert_eq!(
+            opened.records()[0].release_history.len(),
+            MAX_RELEASE_HISTORY
+        );
         assert_eq!(opened.records()[0].release_history[0].peer_name, "Grok Bot");
         // password must still be present and is not part of history
         assert_eq!(opened.records()[0].password, "secret");
@@ -971,7 +974,11 @@ mod tests {
     fn vault_sealed_before_release_history_existed_opens_and_then_records() {
         // The on-disk vault is a sealed JSON array of records. Build one the way
         // the build before release history wrote it: no release_history key.
-        let mut old = CredentialRecord::new("https://example.com".into(), "alice".into(), "secret".into());
+        let mut old = CredentialRecord::new(
+            "https://example.com".into(),
+            "alice".into(),
+            "secret".into(),
+        );
         old.label = "Foogle demo".into();
         let mut value = serde_json::to_value(vec![old]).unwrap();
         value[0].as_object_mut().unwrap().remove("release_history");
@@ -985,8 +992,12 @@ mod tests {
         assert_eq!(ks.records()[0].label, "Foogle demo");
         assert_eq!(ks.records()[0].password, "secret");
 
-        ks.record_release("https://example.com", "alice", ev("Chrome extension", "Grok Bot", 1_795_828_320))
-            .unwrap();
+        ks.record_release(
+            "https://example.com",
+            "alice",
+            ev("Chrome extension", "Grok Bot", 1_795_828_320),
+        )
+        .unwrap();
         let reopened = Keystore::open(b"test-master", &ks.seal().unwrap()).unwrap();
         assert_eq!(reopened.records()[0].release_history.len(), 1);
     }
@@ -994,11 +1005,16 @@ mod tests {
     #[test]
     fn existing_history_survives_edits_color_archive_and_password_updates() {
         let mut ks = keystore_with_one();
-        ks.record_release("https://example.com", "alice", ev("Chrome extension", "Grok Bot", 1_000))
-            .unwrap();
+        ks.record_release(
+            "https://example.com",
+            "alice",
+            ev("Chrome extension", "Grok Bot", 1_000),
+        )
+        .unwrap();
         let id = ks.records()[0].id;
 
-        ks.edit(id, "Renamed".into(), 3, "alice".into(), "new-secret".into()).unwrap();
+        ks.edit(id, "Renamed".into(), 3, "alice".into(), "new-secret".into())
+            .unwrap();
         ks.set_color(id, 4).unwrap();
         ks.set_archived(id, true).unwrap();
         ks.set_archived(id, false).unwrap();
@@ -1031,26 +1047,49 @@ mod tests {
         let mut ks = keystore_with_one();
         let id = ks.records()[0].id;
         ks.set_archived(id, true).unwrap();
-        ks.record_release("https://example.com", "alice", ev("Chrome extension", "Grok Bot", 1_000))
-            .unwrap();
+        ks.record_release(
+            "https://example.com",
+            "alice",
+            ev("Chrome extension", "Grok Bot", 1_000),
+        )
+        .unwrap();
         assert!(ks.records()[0].release_history.is_empty());
         ks.set_archived(id, false).unwrap();
-        ks.record_release("https://example.com", "bob", ev("Chrome extension", "Grok Bot", 1_000))
-            .unwrap();
-        ks.record_release("https://other.example", "alice", ev("Chrome extension", "Grok Bot", 1_000))
-            .unwrap();
+        ks.record_release(
+            "https://example.com",
+            "bob",
+            ev("Chrome extension", "Grok Bot", 1_000),
+        )
+        .unwrap();
+        ks.record_release(
+            "https://other.example",
+            "alice",
+            ev("Chrome extension", "Grok Bot", 1_000),
+        )
+        .unwrap();
         assert!(ks.records()[0].release_history.is_empty());
     }
 
     #[test]
     fn peer_rename_does_not_rewrite_older_entries() {
         let mut ks = keystore_with_one();
-        ks.record_release("https://example.com", "alice", ev("Chrome extension", "Forge box", 1_000))
-            .unwrap();
-        ks.record_release("https://example.com", "alice", ev("Chrome extension", "Grok Bot", 2_000))
-            .unwrap();
-        let names: Vec<&str> =
-            ks.records()[0].release_history.iter().map(|e| e.peer_name.as_str()).collect();
+        ks.record_release(
+            "https://example.com",
+            "alice",
+            ev("Chrome extension", "Forge box", 1_000),
+        )
+        .unwrap();
+        ks.record_release(
+            "https://example.com",
+            "alice",
+            ev("Chrome extension", "Grok Bot", 2_000),
+        )
+        .unwrap();
+        let names: Vec<&str> = ks.records()[0]
+            .release_history
+            .iter()
+            .map(|e| e.peer_name.as_str())
+            .collect();
         assert_eq!(names, ["Forge box", "Grok Bot"]);
     }
 
@@ -1074,28 +1113,45 @@ mod tests {
         assert_eq!(history.len(), MAX_RELEASE_HISTORY);
         assert_eq!(history[0].released_at, 1_070);
         assert!(history.iter().all(|e| !e.surface.contains('\u{202E}')));
-        assert!(history.iter().all(|e| e.peer_name.len() <= 128 && e.peer_qid.len() <= 64));
+        assert!(history
+            .iter()
+            .all(|e| e.peer_name.len() <= 128 && e.peer_qid.len() <= 64));
     }
 
     #[test]
     fn backup_replace_restores_the_backups_history_and_keep_both_keeps_each() {
         let mut backed_up = keystore_with_one();
         backed_up
-            .record_release("https://example.com", "alice", ev("Chrome extension", "Grok Bot", 1_000))
+            .record_release(
+                "https://example.com",
+                "alice",
+                ev("Chrome extension", "Grok Bot", 1_000),
+            )
             .unwrap();
         let records = backed_up.records().to_vec();
 
         let mut replaced = keystore_with_one();
         replaced
-            .record_release("https://example.com", "alice", ev("Chrome extension", "Forge box", 9_000))
+            .record_release(
+                "https://example.com",
+                "alice",
+                ev("Chrome extension", "Forge box", 9_000),
+            )
             .unwrap();
         replaced.restore_many(records.clone(), ImportPolicy::Replace);
         assert_eq!(replaced.records().len(), 1);
-        assert_eq!(replaced.records()[0].release_history[0].peer_name, "Grok Bot");
+        assert_eq!(
+            replaced.records()[0].release_history[0].peer_name,
+            "Grok Bot"
+        );
 
         let mut kept = keystore_with_one();
-        kept.record_release("https://example.com", "alice", ev("Chrome extension", "Forge box", 9_000))
-            .unwrap();
+        kept.record_release(
+            "https://example.com",
+            "alice",
+            ev("Chrome extension", "Forge box", 9_000),
+        )
+        .unwrap();
         kept.restore_many(records, ImportPolicy::KeepBoth);
         assert_eq!(kept.records().len(), 2);
         assert_eq!(kept.records()[0].release_history[0].peer_name, "Forge box");
