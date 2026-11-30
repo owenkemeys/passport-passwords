@@ -39,4 +39,10 @@ export struct ApprovalState {
     action-label: string,
     origin: string,
     username: string,
+    /// For a release: what asked, as the "Released to" log will record it,
+    /// e.g. "Passwords extension". Empty for other approvals.
+    app: string,
+    /// For a release: the paired computer it came through, e.g. "Grok Bot".
+    /// Empty for other approvals.
+    computer: string,
 }
