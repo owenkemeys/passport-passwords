@@ -137,7 +137,7 @@ async function rpcWs(method, params) {
         wsQueue.delete(id);
         reject(new Error("ws rpc timeout"));
       }
-    }, 5 * 60 * 1000);
+    }, 6 * 60 * 1000); // longer than the Prime's 5-minute prompt, so its own "Timed out" arrives first
   });
 }
 

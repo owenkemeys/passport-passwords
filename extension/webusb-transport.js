@@ -8,7 +8,7 @@
 // Mirrors nostr-signer/browser-extension-1.3/webusb-transport.js for
 // transport plumbing; method surface differs.
 
-const REQUEST_TIMEOUT_MS = 5 * 60 * 1000; // allow for on-device approval tap
+const REQUEST_TIMEOUT_MS = 6 * 60 * 1000; // longer than the Prime's 5-minute approval prompt
 const PROBE_TIMEOUT_MS = 1500;
 const CONNECT_RETRY_WINDOW_MS = 5000;
 const CONNECT_RETRY_DELAY_MS = 250;
