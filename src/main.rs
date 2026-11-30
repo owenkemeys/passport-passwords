@@ -669,6 +669,9 @@ impl Approver for SlintApprover {
                     action_label: action_label.into(),
                     origin: r.origin.into(),
                     username: r.username.into(),
+                    // Same values the "Released to" log records for this release.
+                    app: r.requester.as_ref().map(|q| q.surface.clone()).unwrap_or_default().into(),
+                    computer: r.requester.as_ref().map(|q| q.peer_name.clone()).unwrap_or_default().into(),
                 });
                 ui.global::<Navigate>()
                     .invoke_approval(NavigateOptions::default());

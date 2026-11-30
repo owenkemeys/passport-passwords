@@ -18,7 +18,7 @@ use vaults_bridge_protocol::{
 use zeroize::Zeroizing;
 
 use crate::{
-    approval::{ApprovalAction, ApprovalDecision, ApprovalRequest, ArcApprover},
+    approval::{ApprovalAction, ApprovalDecision, ApprovalRequest, ArcApprover, Requester},
     origin::Origin,
     record::{
         sanitize_display_text, ReleaseEvent, MAX_HISTORY_NAME_BYTES, MAX_HISTORY_QID_BYTES,
@@ -299,6 +299,11 @@ impl<S: CredentialStore + 'static> Engine<S> {
             (chosen.username, Zeroizing::new(chosen.password))
         };
 
+        // Worked out once, so the approval screen and the "Released to" log
+        // show exactly the same app and computer.
+        let surface = surface_from_client_name(client_name.as_deref());
+        let (peer_name, peer_qid) = peer_fields(peer.as_ref());
+
         let decision = self
             .approver
             .request(ApprovalRequest {
@@ -306,6 +311,10 @@ impl<S: CredentialStore + 'static> Engine<S> {
                 origin: canonical.clone(),
                 username: username.clone(),
                 request_nonce,
+                requester: Some(Requester {
+                    surface: surface.clone(),
+                    peer_name: peer_name.clone(),
+                }),
             })
             .await;
         if decision == ApprovalDecision::Reject {
@@ -321,9 +330,8 @@ impl<S: CredentialStore + 'static> Engine<S> {
             .map_err(map_session_err)?;
         drop(s);
 
-        let (peer_name, peer_qid) = peer_fields(peer.as_ref());
         let event = ReleaseEvent {
-            surface: surface_from_client_name(client_name.as_deref()),
+            surface,
             peer_name,
             peer_qid,
             released_at: now_ms / 1000,
@@ -397,6 +405,7 @@ impl<S: CredentialStore + 'static> Engine<S> {
                 origin: canonical.clone(),
                 username: username.clone(),
                 request_nonce,
+                requester: None,
             })
             .await;
         if decision == ApprovalDecision::Reject {
@@ -470,6 +479,7 @@ impl<S: CredentialStore + 'static> Engine<S> {
                 origin: canonical.clone(),
                 username: username.clone(),
                 request_nonce,
+                requester: None,
             })
             .await;
         if decision == ApprovalDecision::Reject {
@@ -970,6 +980,62 @@ mod tests {
         assert_eq!(ev.released_at, 1_795_803_300);
         assert_eq!(rec.last_used_at, 1_795_803_300);
         assert_eq!(ev.row_text(0).date, "27 Nov");
+    }
+
+    /// Approves, and keeps what the approval screen was asked to show.
+    struct Recorder(Mutex<Vec<ApprovalRequest>>);
+
+    #[async_trait::async_trait]
+    impl crate::approval::Approver for Recorder {
+        async fn request(&self, req: ApprovalRequest) -> ApprovalDecision {
+            self.0.lock().unwrap().push(req);
+            ApprovalDecision::Approve
+        }
+    }
+
+    fn one_record_store() -> Arc<Mutex<TestStore>> {
+        Arc::new(Mutex::new(TestStore {
+            records: vec![CredentialRecord::new(
+                "https://example.com".into(),
+                "alice".into(),
+                "secret".into(),
+            )],
+        }))
+    }
+
+    #[test]
+    fn the_release_screen_shows_what_the_log_records() {
+        let store = one_record_store();
+        let recorder = Arc::new(Recorder(Mutex::new(Vec::new())));
+        let engine = Engine::new_in_memory(store.clone(), recorder.clone(), EngineConfig::default());
+        let _host = establish_at(&engine, 1_795_803_300_000);
+        let resp = block_on(engine.handle_from(
+            release_req(Some("Passwords extension"), 1),
+            1_795_803_300_000,
+            Some(ReleasePeer {
+                name: "codex-test".into(),
+                qid: "e41755f1ba030f7fac994bb8c1658b35".into(),
+            }),
+        ));
+        assert!(matches!(resp, Response::Ok { .. }), "{resp:?}");
+        let asked = recorder.0.lock().unwrap()[0].requester.clone().expect("a release says who asks");
+        assert_eq!(asked.surface, "Passwords extension");
+        assert_eq!(asked.peer_name, "codex-test");
+        // The same two values land in the "Released to" log.
+        let ev = store.lock().unwrap().records[0].release_history[0].clone();
+        assert_eq!((ev.surface, ev.peer_name), (asked.surface, asked.peer_name));
+    }
+
+    #[test]
+    fn a_release_without_app_or_peer_says_unknown_like_the_log() {
+        let store = one_record_store();
+        let recorder = Arc::new(Recorder(Mutex::new(Vec::new())));
+        let engine = Engine::new_in_memory(store, recorder.clone(), EngineConfig::default());
+        let _host = establish(&engine);
+        block_on(engine.handle_from(release_req(None, 1), 1_200, None));
+        let asked = recorder.0.lock().unwrap()[0].requester.clone().unwrap();
+        assert_eq!(asked.surface, "Unknown app");
+        assert_eq!(asked.peer_name, "Unknown peer");
     }
 
     #[test]
