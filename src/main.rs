@@ -45,7 +45,10 @@ app_ui2!("Passwords");
 
 #[cfg(not(target_os = "xous"))]
 const WS_BIND: &str = "127.0.0.1:9876";
-const APPROVAL_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a prompt (Release, Store, Generate) waits for the user's tap. Five minutes, so the user
+/// can get to the Prime after their agent asks. The host bridge and the extension wait longer than
+/// this, so the user always sees this app's own "Timed out".
+const APPROVAL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 struct PendingApproval {
     id: u64,

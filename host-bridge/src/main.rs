@@ -318,6 +318,9 @@ async fn open_transport(
 
 /// How long to wait for the USB relay to dial in
 const HELPER_WAIT: Duration = Duration::from_secs(60);
+/// How long one request may take. Longer than the Passwords app's 5-minute prompt, so a prompt the
+/// user doesn't tap ends with the app's own "Timed out", not with a dropped session.
+const CALL_TIMEOUT: Duration = Duration::from_secs(5 * 60 + 30);
 
 /// Takes the USB relay's outbound connection. It listens on a Tailscale or loopback address only,
 /// and a stranger on the tailnet who connects first gains nothing: the QL handshake needs the
@@ -689,7 +692,7 @@ async fn serve_client(stream: TcpStream, link: &Link) -> Result<()> {
             error_reply(&id, 1, "request too large")
         } else {
             let started = std::time::Instant::now();
-            match tokio::time::timeout(Duration::from_secs(150), link.call(text)).await {
+            match tokio::time::timeout(CALL_TIMEOUT, link.call(text)).await {
                 Ok(Ok(reply)) => {
                     log::info!("request {id} answered in {:.1?}", started.elapsed());
                     reply

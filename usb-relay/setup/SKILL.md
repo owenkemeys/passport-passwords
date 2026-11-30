@@ -17,7 +17,8 @@ each login. The password is never on the user's computer or in the chat.
 - Which device can read a secret: only the Prime and the browser field on the bot's computer. The
   helper moves bytes it cannot read. Never log or store a password or key.
 - Never start anything that makes the Prime show a prompt (pairing, first connect, fill) until the
-  user says they are standing at the Prime. Say what they will tap and that it times out in a minute.
+  user says they are standing at the Prime. Say what they will tap and that it times out after 5
+  minutes.
 - Never enable remote login on the user's computer (no OpenSSH Server, no Tailscale SSH, no RDP).
 - No services, no admin, no firewall changes. On Windows the only startup entry is the helper's
   own sign-in shortcut, which `setup-helper.ps1` adds and `-Uninstall` removes. On Linux the helper
@@ -46,7 +47,7 @@ each login. The password is never on the user's computer or in the chat.
    computer; the user scans it on the Prime (Settings > Quantum Link > Connect new peer > Scan a code).
    On Linux start the helper first without `--test`.
 5. **Fill.** With the helper running, run `bot-side.sh serve DEVICE`. The user taps
-   **Release password** on the Prime within a minute.
+   **Release password** on the Prime within 5 minutes.
 6. **Stop.** Linux: the user closes the helper's terminal; it removes the tailnet forward on exit.
    Windows: the helper stays for the next fill; `-Uninstall` removes it and the forward.
 
