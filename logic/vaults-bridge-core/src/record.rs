@@ -246,7 +246,13 @@ pub fn sanitize_display_text(raw: &str, max: usize) -> String {
     let cleaned: String = raw
         .chars()
         // Tabs and line breaks become a space so "Grok\nBot" stays two words.
-        .map(|c| if c.is_control() && c.is_whitespace() { ' ' } else { c })
+        .map(|c| {
+            if c.is_control() && c.is_whitespace() {
+                ' '
+            } else {
+                c
+            }
+        })
         .filter(|c| {
             !c.is_control()
                 && !matches!(
@@ -286,7 +292,10 @@ impl CredentialRecord {
     /// Enforce the history cap (newest kept) and the per-entry text limits.
     /// Run on records that did not come from this device's own recorder.
     pub fn clamp_release_history(&mut self) {
-        let extra = self.release_history.len().saturating_sub(MAX_RELEASE_HISTORY);
+        let extra = self
+            .release_history
+            .len()
+            .saturating_sub(MAX_RELEASE_HISTORY);
         if extra > 0 {
             self.release_history.drain(0..extra);
         }
@@ -439,7 +448,8 @@ mod tests {
     fn history_round_trips_through_serde() {
         let mut r = CredentialRecord::new("https://x".into(), "u".into(), "p".into());
         r.push_release(event(1_795_828_320));
-        let back: CredentialRecord = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+        let back: CredentialRecord =
+            serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
         assert_eq!(back.release_history, r.release_history);
         assert_eq!(back.last_used_at, 1_795_828_320);
     }
@@ -511,29 +521,87 @@ mod tests {
     #[test]
     fn every_month_has_its_short_name() {
         let names: Vec<String> = (1..=12)
-            .map(|m| LocalDate { year: 2026, month: m, day: 5 }.day_month())
+            .map(|m| {
+                LocalDate {
+                    year: 2026,
+                    month: m,
+                    day: 5,
+                }
+                .day_month()
+            })
             .collect();
         assert_eq!(
             names,
-            ["5 Jan", "5 Feb", "5 Mar", "5 Apr", "5 May", "5 Jun", "5 Jul", "5 Aug", "5 Sep", "5 Oct", "5 Nov", "5 Dec"]
+            [
+                "5 Jan", "5 Feb", "5 Mar", "5 Apr", "5 May", "5 Jun", "5 Jul", "5 Aug", "5 Sep",
+                "5 Oct", "5 Nov", "5 Dec"
+            ]
         );
     }
 
     #[test]
     fn civil_dates_match_reference_values_at_the_edges() {
         let at = |secs: i64| local_date(secs as u64, 0);
-        assert_eq!(at(0), LocalDate { year: 1970, month: 1, day: 1 });
-        assert_eq!(at(86_399), LocalDate { year: 1970, month: 1, day: 1 });
-        assert_eq!(at(86_400), LocalDate { year: 1970, month: 1, day: 2 });
-        assert_eq!(at(951_782_400), LocalDate { year: 2000, month: 2, day: 29 });
-        assert_eq!(at(253_402_300_799), LocalDate { year: 9999, month: 12, day: 31 });
+        assert_eq!(
+            at(0),
+            LocalDate {
+                year: 1970,
+                month: 1,
+                day: 1
+            }
+        );
+        assert_eq!(
+            at(86_399),
+            LocalDate {
+                year: 1970,
+                month: 1,
+                day: 1
+            }
+        );
+        assert_eq!(
+            at(86_400),
+            LocalDate {
+                year: 1970,
+                month: 1,
+                day: 2
+            }
+        );
+        assert_eq!(
+            at(951_782_400),
+            LocalDate {
+                year: 2000,
+                month: 2,
+                day: 29
+            }
+        );
+        assert_eq!(
+            at(253_402_300_799),
+            LocalDate {
+                year: 9999,
+                month: 12,
+                day: 31
+            }
+        );
         // A stamp just after 1970 shown west of UTC lands before the epoch day.
-        assert_eq!(local_date(3600, EST), LocalDate { year: 1969, month: 12, day: 31 });
+        assert_eq!(
+            local_date(3600, EST),
+            LocalDate {
+                year: 1969,
+                month: 12,
+                day: 31
+            }
+        );
     }
 
     #[test]
     fn stamps_from_an_unset_clock_have_no_date() {
-        for secs in [0, 1, MIN_PLAUSIBLE_UNIX_SECS - 1, MAX_DISPLAY_UNIX_SECS + 1, u64::MAX] {
+        for secs in [
+            0,
+            1,
+            MIN_PLAUSIBLE_UNIX_SECS - 1,
+            MAX_DISPLAY_UNIX_SECS + 1,
+            u64::MAX,
+        ] {
             let row = event(secs).row_text(EST);
             assert_eq!(row.date, "Unknown", "secs={secs}");
             assert_eq!(row.year, "", "secs={secs}");
@@ -559,12 +627,18 @@ mod tests {
             r.push_release(event(MIN_PLAUSIBLE_UNIX_SECS + i));
         }
         assert_eq!(r.release_history.len(), MAX_RELEASE_HISTORY);
-        assert_eq!(r.release_history[0].released_at, MIN_PLAUSIBLE_UNIX_SECS + 7);
+        assert_eq!(
+            r.release_history[0].released_at,
+            MIN_PLAUSIBLE_UNIX_SECS + 7
+        );
         assert_eq!(
             r.release_history.last().unwrap().released_at,
             MIN_PLAUSIBLE_UNIX_SECS + MAX_RELEASE_HISTORY as u64 + 6
         );
-        assert_eq!(r.last_used_at, MIN_PLAUSIBLE_UNIX_SECS + MAX_RELEASE_HISTORY as u64 + 6);
+        assert_eq!(
+            r.last_used_at,
+            MIN_PLAUSIBLE_UNIX_SECS + MAX_RELEASE_HISTORY as u64 + 6
+        );
     }
 
     #[test]
@@ -577,7 +651,10 @@ mod tests {
         assert_eq!(r.release_history[0].released_at, MIN_PLAUSIBLE_UNIX_SECS);
         r.push_release(event(MIN_PLAUSIBLE_UNIX_SECS + 50));
         assert_eq!(r.release_history.len(), 50);
-        assert_eq!(r.release_history[0].released_at, MIN_PLAUSIBLE_UNIX_SECS + 1);
+        assert_eq!(
+            r.release_history[0].released_at,
+            MIN_PLAUSIBLE_UNIX_SECS + 1
+        );
     }
 
     #[test]
@@ -593,7 +670,10 @@ mod tests {
         }
         r.sanitize_release_history();
         assert_eq!(r.release_history.len(), MAX_RELEASE_HISTORY);
-        assert_eq!(r.release_history[0].released_at, MIN_PLAUSIBLE_UNIX_SECS + 150);
+        assert_eq!(
+            r.release_history[0].released_at,
+            MIN_PLAUSIBLE_UNIX_SECS + 150
+        );
         for ev in &r.release_history {
             assert!(!ev.surface.contains('\u{202E}') && !ev.surface.contains('\u{0007}'));
             assert_eq!(ev.peer_name.len(), MAX_HISTORY_NAME_BYTES);
@@ -605,9 +685,18 @@ mod tests {
 
     #[test]
     fn sanitizer_removes_controls_and_bidi_tricks_and_trims() {
-        assert_eq!(sanitize_display_text("  Chrome\textension\n ", 128), "Chrome extension");
-        assert_eq!(sanitize_display_text("a\u{2028}b\u{2029}c\u{0007}d", 128), "abcd");
-        assert_eq!(sanitize_display_text("a\u{202E}b\u{200B}c\u{2066}d\u{FEFF}", 128), "abcd");
+        assert_eq!(
+            sanitize_display_text("  Chrome\textension\n ", 128),
+            "Chrome extension"
+        );
+        assert_eq!(
+            sanitize_display_text("a\u{2028}b\u{2029}c\u{0007}d", 128),
+            "abcd"
+        );
+        assert_eq!(
+            sanitize_display_text("a\u{202E}b\u{200B}c\u{2066}d\u{FEFF}", 128),
+            "abcd"
+        );
         assert_eq!(sanitize_display_text("   ", 128), "");
         assert_eq!(sanitize_display_text("", 128), "");
     }
@@ -624,7 +713,10 @@ mod tests {
 
     #[test]
     fn sanitizer_keeps_ordinary_non_ascii_names() {
-        assert_eq!(sanitize_display_text("Grok Bot 🤖 — café", 128), "Grok Bot 🤖 — café");
+        assert_eq!(
+            sanitize_display_text("Grok Bot 🤖 — café", 128),
+            "Grok Bot 🤖 — café"
+        );
     }
 
     #[test]
@@ -676,7 +768,9 @@ mod tests {
         assert_eq!(seen, [1, 6, 11, 16, 21, 26, 31, 36, 41, 46, 50]);
         assert_eq!(presses, 10);
         // Each press adds at most one batch.
-        assert!(seen.windows(2).all(|w| w[1] - w[0] <= RELEASE_ROWS_PER_PRESS));
+        assert!(seen
+            .windows(2)
+            .all(|w| w[1] - w[0] <= RELEASE_ROWS_PER_PRESS));
         // And the arrow stays gone however many more presses arrive.
         assert_eq!(release_rows_shown(total, presses + 7), total);
         assert!(!release_rows_have_more(total, presses + 7));

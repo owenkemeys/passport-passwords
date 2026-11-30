@@ -20,9 +20,7 @@ use zeroize::Zeroizing;
 use crate::{
     approval::{ApprovalAction, ApprovalDecision, ApprovalRequest, ArcApprover, Requester},
     origin::Origin,
-    record::{
-        sanitize_display_text, ReleaseEvent, MAX_HISTORY_NAME_BYTES, MAX_HISTORY_QID_BYTES,
-    },
+    record::{sanitize_display_text, ReleaseEvent, MAX_HISTORY_NAME_BYTES, MAX_HISTORY_QID_BYTES},
     session::{Session, SessionError},
     store::{CredentialStore, ExistingCredential},
 };
@@ -959,7 +957,11 @@ mod tests {
                 "secret".into(),
             )],
         }));
-        let engine = Engine::new_in_memory(store.clone(), Arc::new(AutoApprove), EngineConfig::default());
+        let engine = Engine::new_in_memory(
+            store.clone(),
+            Arc::new(AutoApprove),
+            EngineConfig::default(),
+        );
         let _host = establish_at(&engine, 1_795_803_300_000);
         let peer = ReleasePeer {
             name: "Grok Bot".into(),
@@ -1007,7 +1009,8 @@ mod tests {
     fn the_release_screen_shows_what_the_log_records() {
         let store = one_record_store();
         let recorder = Arc::new(Recorder(Mutex::new(Vec::new())));
-        let engine = Engine::new_in_memory(store.clone(), recorder.clone(), EngineConfig::default());
+        let engine =
+            Engine::new_in_memory(store.clone(), recorder.clone(), EngineConfig::default());
         let _host = establish_at(&engine, 1_795_803_300_000);
         let resp = block_on(engine.handle_from(
             release_req(Some("Passwords extension"), 1),
@@ -1018,7 +1021,10 @@ mod tests {
             }),
         ));
         assert!(matches!(resp, Response::Ok { .. }), "{resp:?}");
-        let asked = recorder.0.lock().unwrap()[0].requester.clone().expect("a release says who asks");
+        let asked = recorder.0.lock().unwrap()[0]
+            .requester
+            .clone()
+            .expect("a release says who asks");
         assert_eq!(asked.surface, "Passwords extension");
         assert_eq!(asked.peer_name, "codex-test");
         // The same two values land in the "Released to" log.
@@ -1084,7 +1090,11 @@ mod tests {
                 "secret".into(),
             )],
         }));
-        let engine = Engine::new_in_memory(store.clone(), Arc::new(AutoTimeout), EngineConfig::default());
+        let engine = Engine::new_in_memory(
+            store.clone(),
+            Arc::new(AutoTimeout),
+            EngineConfig::default(),
+        );
         let _host = establish(&engine);
         let resp = block_on(engine.handle(release_req(Some("Chrome extension"), 1), 1_200));
         let Response::Err { error, .. } = resp else {
@@ -1103,7 +1113,11 @@ mod tests {
                 "secret".into(),
             )],
         }));
-        let engine = Engine::new_in_memory(store.clone(), Arc::new(AutoApprove), EngineConfig::default());
+        let engine = Engine::new_in_memory(
+            store.clone(),
+            Arc::new(AutoApprove),
+            EngineConfig::default(),
+        );
         let _host = establish(&engine);
         let resp = block_on(engine.handle(release_req(None, 1), 1_200));
         assert!(matches!(resp, Response::Ok { .. }));
@@ -1126,7 +1140,10 @@ mod tests {
     }
 
     fn peer(name: &str) -> Option<ReleasePeer> {
-        Some(ReleasePeer { name: name.into(), qid: "c3a640a62bc3c1e56ea1542fe7b0cff4".into() })
+        Some(ReleasePeer {
+            name: name.into(),
+            qid: "c3a640a62bc3c1e56ea1542fe7b0cff4".into(),
+        })
     }
 
     #[test]
@@ -1134,7 +1151,11 @@ mod tests {
         // The transport looks the name up per request, so a rename between two
         // releases shows up as two different names in the history.
         let store = one_alice_store();
-        let engine = Engine::new_in_memory(store.clone(), Arc::new(AutoApprove), EngineConfig::default());
+        let engine = Engine::new_in_memory(
+            store.clone(),
+            Arc::new(AutoApprove),
+            EngineConfig::default(),
+        );
         let _host = establish(&engine);
         for (nonce, name) in [(1, "Forge box"), (2, "Grok Bot")] {
             let resp = block_on(engine.handle_from(
@@ -1153,17 +1174,28 @@ mod tests {
     #[test]
     fn requester_text_is_cleaned_and_capped_before_it_is_stored() {
         let store = one_alice_store();
-        let engine = Engine::new_in_memory(store.clone(), Arc::new(AutoApprove), EngineConfig::default());
+        let engine = Engine::new_in_memory(
+            store.clone(),
+            Arc::new(AutoApprove),
+            EngineConfig::default(),
+        );
         let _host = establish(&engine);
         let long = format!("\u{202E}Chrome\u{0007} extension{}", "x".repeat(1_000));
         let resp = block_on(engine.handle_from(
             release_req(Some(&long), 1),
             1_200,
-            Some(ReleasePeer { name: "  Grok\nBot ".into(), qid: "q".repeat(500) }),
+            Some(ReleasePeer {
+                name: "  Grok\nBot ".into(),
+                qid: "q".repeat(500),
+            }),
         ));
         assert!(matches!(resp, Response::Ok { .. }), "{resp:?}");
         let ev = store.lock().unwrap().records[0].release_history[0].clone();
-        assert!(ev.surface.starts_with("Chrome extension"), "{:?}", ev.surface);
+        assert!(
+            ev.surface.starts_with("Chrome extension"),
+            "{:?}",
+            ev.surface
+        );
         assert!(!ev.surface.contains('\u{202E}') && !ev.surface.contains('\u{0007}'));
         assert_eq!(ev.surface.len(), MAX_CLIENT_NAME_BYTES);
         assert_eq!(ev.peer_name, "Grok Bot");
@@ -1173,12 +1205,19 @@ mod tests {
     #[test]
     fn blank_names_become_unknown_app_and_unknown_peer() {
         let store = one_alice_store();
-        let engine = Engine::new_in_memory(store.clone(), Arc::new(AutoApprove), EngineConfig::default());
+        let engine = Engine::new_in_memory(
+            store.clone(),
+            Arc::new(AutoApprove),
+            EngineConfig::default(),
+        );
         let _host = establish(&engine);
         let resp = block_on(engine.handle_from(
             release_req(Some("   \u{200B}  "), 1),
             1_200,
-            Some(ReleasePeer { name: " \t ".into(), qid: "abc".into() }),
+            Some(ReleasePeer {
+                name: " \t ".into(),
+                qid: "abc".into(),
+            }),
         ));
         assert!(matches!(resp, Response::Ok { .. }), "{resp:?}");
         let ev = store.lock().unwrap().records[0].release_history[0].clone();
@@ -1190,15 +1229,27 @@ mod tests {
     #[test]
     fn replayed_nonce_and_unknown_username_record_nothing() {
         let store = one_alice_store();
-        let engine = Engine::new_in_memory(store.clone(), Arc::new(AutoApprove), EngineConfig::default());
+        let engine = Engine::new_in_memory(
+            store.clone(),
+            Arc::new(AutoApprove),
+            EngineConfig::default(),
+        );
         let _host = establish(&engine);
         assert!(matches!(
-            block_on(engine.handle_from(release_req(Some("Chrome extension"), 1), 1_200, peer("Grok Bot"))),
+            block_on(engine.handle_from(
+                release_req(Some("Chrome extension"), 1),
+                1_200,
+                peer("Grok Bot")
+            )),
             Response::Ok { .. }
         ));
         // Same nonce again: refused before approval, nothing new recorded.
         assert!(matches!(
-            block_on(engine.handle_from(release_req(Some("Chrome extension"), 1), 1_300, peer("Grok Bot"))),
+            block_on(engine.handle_from(
+                release_req(Some("Chrome extension"), 1),
+                1_300,
+                peer("Grok Bot")
+            )),
             Response::Err { .. }
         ));
         // Username the vault does not hold.
@@ -1206,7 +1257,10 @@ mod tests {
         if let Method::ReleaseCredential(p) = &mut bad.method {
             p.username_hint = Some("mallory".into());
         }
-        assert!(matches!(block_on(engine.handle_from(bad, 1_400, peer("Grok Bot"))), Response::Err { .. }));
+        assert!(matches!(
+            block_on(engine.handle_from(bad, 1_400, peer("Grok Bot"))),
+            Response::Err { .. }
+        ));
         assert_eq!(store.lock().unwrap().records[0].release_history.len(), 1);
     }
 
@@ -1225,9 +1279,17 @@ mod tests {
             }),
         );
         let _host = establish(&engine);
-        let resp = block_on(engine.handle_from(release_req(Some("Chrome extension"), 1), 1_200, peer("Grok Bot")));
+        let resp = block_on(engine.handle_from(
+            release_req(Some("Chrome extension"), 1),
+            1_200,
+            peer("Grok Bot"),
+        ));
         assert!(matches!(resp, Response::Ok { .. }), "{resp:?}");
-        assert_eq!(saves.load(std::sync::atomic::Ordering::SeqCst), 1, "release must ask to persist once");
+        assert_eq!(
+            saves.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "release must ask to persist once"
+        );
         assert_eq!(store.lock().unwrap().records[0].release_history.len(), 1);
     }
 
@@ -1254,9 +1316,17 @@ mod tests {
                 }),
             );
             let _host = establish(&engine);
-            let resp = block_on(engine.handle_from(release_req(Some("Chrome extension"), 1), 1_200, peer("Grok Bot")));
+            let resp = block_on(engine.handle_from(
+                release_req(Some("Chrome extension"), 1),
+                1_200,
+                peer("Grok Bot"),
+            ));
             assert!(matches!(resp, Response::Err { .. }));
-            assert_eq!(saves.load(std::sync::atomic::Ordering::SeqCst), 0, "{decision:?}");
+            assert_eq!(
+                saves.load(std::sync::atomic::Ordering::SeqCst),
+                0,
+                "{decision:?}"
+            );
             let rec = store.lock().unwrap().records[0].clone();
             assert!(rec.release_history.is_empty(), "{decision:?}");
             assert_eq!(rec.last_used_at, rec.created_at, "{decision:?}");
@@ -1266,17 +1336,30 @@ mod tests {
     #[test]
     fn the_password_never_appears_in_the_stored_history() {
         let store = one_alice_store();
-        let engine = Engine::new_in_memory(store.clone(), Arc::new(AutoApprove), EngineConfig::default());
+        let engine = Engine::new_in_memory(
+            store.clone(),
+            Arc::new(AutoApprove),
+            EngineConfig::default(),
+        );
         let _host = establish(&engine);
-        block_on(engine.handle_from(release_req(Some("Chrome extension"), 1), 1_200, peer("Grok Bot")));
-        let json = serde_json::to_string(&store.lock().unwrap().records[0].release_history).unwrap();
+        block_on(engine.handle_from(
+            release_req(Some("Chrome extension"), 1),
+            1_200,
+            peer("Grok Bot"),
+        ));
+        let json =
+            serde_json::to_string(&store.lock().unwrap().records[0].release_history).unwrap();
         assert!(!json.contains("secret"));
     }
 
     #[test]
     fn history_stays_at_fifty_through_the_engine() {
         let store = one_alice_store();
-        let engine = Engine::new_in_memory(store.clone(), Arc::new(AutoApprove), EngineConfig::default());
+        let engine = Engine::new_in_memory(
+            store.clone(),
+            Arc::new(AutoApprove),
+            EngineConfig::default(),
+        );
         let _host = establish(&engine);
         for nonce in 1..=60u64 {
             let resp = block_on(engine.handle_from(
@@ -1284,11 +1367,20 @@ mod tests {
                 1_000 + nonce,
                 peer("Grok Bot"),
             ));
-            assert!(matches!(resp, Response::Ok { .. }), "nonce {nonce}: {resp:?}");
+            assert!(
+                matches!(resp, Response::Ok { .. }),
+                "nonce {nonce}: {resp:?}"
+            );
         }
         let rec = store.lock().unwrap().records[0].clone();
-        assert_eq!(rec.release_history.len(), crate::record::MAX_RELEASE_HISTORY);
+        assert_eq!(
+            rec.release_history.len(),
+            crate::record::MAX_RELEASE_HISTORY
+        );
         // Entries are stamped in whole seconds from the request time.
-        assert!(rec.release_history.windows(2).all(|w| w[0].released_at <= w[1].released_at));
+        assert!(rec
+            .release_history
+            .windows(2)
+            .all(|w| w[0].released_at <= w[1].released_at));
     }
 }
