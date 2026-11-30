@@ -9,8 +9,8 @@ const root = __dirname;
 const host = process.env.DEMO_HOST || "127.0.0.1";
 
 const sites = [
-  { name: "Foogle", dir: "foogle", port: Number(process.env.FOOGLE_PORT || 8081) },
-  { name: "Y", dir: "y", port: Number(process.env.Y_PORT || 8082) },
+  { name: "Acme Notes", dir: "acme-notes", port: Number(process.env.NOTES_PORT || 8081) },
+  { name: "Acme Forum", dir: "acme-forum", port: Number(process.env.FORUM_PORT || 8082) },
 ];
 
 const types = new Map([

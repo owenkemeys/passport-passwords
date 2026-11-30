@@ -1,0 +1,75 @@
+<!--
+SPDX-FileCopyrightText: 2026 Foundation Devices, Inc. <hello@foundation.xyz>
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Acme Forum (test site)</title>
+    <style>
+      :root { color-scheme: light; --accent: #3e4c59; --ink: #1f2933; --muted: #616e7c; --line: #cbd2d9; --page: #f5f7fa; }
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100vh; font-family: system-ui, sans-serif; color: var(--ink); background: var(--page); display: grid; place-items: center; padding: 24px; }
+      .banner { position: fixed; top: 0; left: 0; right: 0; background: #fff3c4; color: #513c06; text-align: center; font-size: 14px; padding: 8px; border-bottom: 1px solid #f0d78c; }
+      .card { width: min(420px, 100%); background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 32px; }
+      .name { font-size: 22px; font-weight: 700; color: var(--accent); margin: 0 0 4px; }
+      .tag { margin: 0 0 24px; color: var(--muted); font-size: 14px; }
+      form { display: flex; flex-direction: column; gap: 16px; }
+      label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: var(--muted); }
+      input { height: 44px; border: 1px solid var(--line); border-radius: 6px; padding: 0 12px; font: inherit; font-size: 16px; color: var(--ink); }
+      input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+      button { height: 44px; border: 0; border-radius: 6px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+      .status { min-height: 20px; font-size: 14px; }
+      .success-view { display: none; text-align: center; gap: 12px; }
+      .card.is-success > :not(.success-view) { display: none; }
+      .card.is-success .success-view { display: grid; }
+      .success-view h2 { margin: 0; font-size: 24px; }
+    </style>
+  </head>
+  <body>
+    <div class="banner">Test site for Passport Passwords demos. Not a real service. Use fictional credentials only; nothing is sent anywhere.</div>
+    <section id="login-card" class="card" aria-label="Acme Forum sign in">
+      <p class="name">Acme Forum</p>
+      <p class="tag">Fictional test account</p>
+      <form id="login-form" autocomplete="on">
+        <label>
+          Username
+          <input name="username" type="text" autocomplete="username" placeholder="demo" required />
+        </label>
+        <label>
+          Password
+          <input name="password" type="password" autocomplete="current-password" placeholder="Password" required />
+        </label>
+        <div id="status" class="status" role="status" aria-live="polite"></div>
+        <button type="submit">Sign in</button>
+      </form>
+      <div class="success-view" role="status" aria-live="polite">
+        <h2>Signed in</h2>
+        <p>Test account: <strong id="signed-in-user"></strong></p>
+        <button id="sign-in-again" type="button">Sign in again</button>
+      </div>
+    </section>
+    <script>
+      const form = document.getElementById("login-form");
+      const status = document.getElementById("status");
+      const card = document.getElementById("login-card");
+      const signedInUser = document.getElementById("signed-in-user");
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        signedInUser.textContent = new FormData(form).get("username");
+        status.textContent = "";
+        card.classList.add("is-success");
+        card.setAttribute("aria-label", "Acme Forum sign-in successful");
+      });
+      document.getElementById("sign-in-again").addEventListener("click", () => {
+        form.reset();
+        card.classList.remove("is-success");
+        card.setAttribute("aria-label", "Acme Forum sign in");
+        form.elements.username.focus();
+      });
+    </script>
+  </body>
+</html>
